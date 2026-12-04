@@ -12,6 +12,8 @@ log = logging.getLogger(__name__)
 # the event loop holds only weak references to its tasks
 _held: set[asyncio.Task] = set()
 
+_every: list["Pass"] = []
+
 
 def spawn(work: Awaitable) -> asyncio.Task:
     task = asyncio.ensure_future(work)
@@ -41,6 +43,7 @@ class Pass:
         self.state: dict = {"running": False, **copy.deepcopy(counters)}
         if timed:
             self.state.update(phase="idle", error="", started_at=None, finished_at=None)
+        _every.append(self)
 
     def _reset(self) -> dict:
         fresh = copy.deepcopy(self._fresh)
@@ -92,3 +95,17 @@ class Pass:
                 self.state["current"] = copy.deepcopy(self._fresh["current"])
             if self.timed:
                 self.state["finished_at"] = _now()
+
+
+def running() -> list[dict]:
+    """Every pass at work in this process right now, with how far it has got."""
+    out = []
+    for one in _every:
+        if not one.running:
+            continue
+        said = one.state
+        out.append({"name": one.name, "phase": said.get("phase"),
+                    "started_at": said.get("started_at"),
+                    "done": said.get("processed", said.get("done")),
+                    "total": said.get("total")})
+    return out

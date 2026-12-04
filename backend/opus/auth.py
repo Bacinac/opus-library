@@ -87,7 +87,7 @@ GUESTS_MAY = ("/api/music", "/api/video", "/api/pictures", "/api/words")
 # the consumers' tokens are the door itself.
 ADMIN_READS = ("/api/settings", "/api/downloads", "/api/auth/devices",
                "/api/auth/people", "/api/auth/token", "/api/storage", "/api/links",
-               "/api/landing",
+               "/api/landing", "/api/activity",
                "/api/music/downloads", "/api/music/library", "/api/video/library",
                "/api/photos/library", "/api/photos/contacts", "/api/photos/shares")
 
@@ -98,10 +98,11 @@ ADMIN_READS = ("/api/settings", "/api/downloads", "/api/auth/devices",
 #
 # The player reads the shelves and asks for what the household wants on them;
 # it does not keep the install. What describes the machine stays closed to it
-# except the three readings it is built on, and a change is refused unless it is
+# except the readings it is built on, and a change is refused unless it is
 # one the player makes — a list rather than a refusal, so a route added tomorrow
 # is not the token's either.
-PLAYER_READS = ("/api/auth/people", "/api/storage", "/api/music/library/stats")
+PLAYER_READS = ("/api/auth/people", "/api/storage", "/api/music/library/stats",
+                "/api/activity")
 
 
 def _calls(*pairs: tuple[str, str]) -> tuple:

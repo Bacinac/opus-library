@@ -88,3 +88,24 @@ def test_a_spawned_task_is_held_until_it_ends():
         await asyncio.sleep(0)
         assert task not in passes._held
     run(scenario())
+
+
+def test_running_names_only_the_passes_at_work():
+    busy = passes.Pass("busy pass", total=4, processed=0)
+    passes.Pass("idle pass", total=0, processed=0)
+
+    async def work(gate: asyncio.Event):
+        busy.state["processed"] = 1
+        await gate.wait()
+
+    async def scenario():
+        gate = asyncio.Event()
+        busy.start(work, gate)
+        await asyncio.sleep(0)
+        names = {one["name"]: one for one in passes.running()}
+        assert "idle pass" not in names
+        assert names["busy pass"]["done"] == 1 and names["busy pass"]["total"] == 4
+        gate.set()
+        await busy.run(work, gate)
+        assert "busy pass" not in {one["name"] for one in passes.running()}
+    run(scenario())

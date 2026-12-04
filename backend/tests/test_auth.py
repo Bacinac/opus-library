@@ -64,6 +64,7 @@ MATRIX = [
     ("/api/auth/devices/7", "PATCH", {"admin"}),
     ("/api/downloads", "GET", {"admin"}),
     ("/api/storage", "GET", {"admin", "player"}),
+    ("/api/activity", "GET", {"admin", "player"}),
     ("/api/landing", "GET", {"admin"}),
     ("/api/music/library/scan", "GET", {"admin"}),
     ("/api/music/library/stats", "GET", {"admin", "player"}),

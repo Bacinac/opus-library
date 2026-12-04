@@ -8,13 +8,16 @@ from pathlib import Path
 import opus_auth
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opus import accounts, auth, devices, landing, passkeys
+from opus import accounts, auth, devices, landing, passes, passkeys
 from opus.config import settings
 from opus.db import get_session
-from opus.models import Person, User
+from opus.models import MusicDownload, Person, User, VideoDownload
+from opus.models.music import DOWNLOAD_SETTLED
+from opus.photos import pipeline as photo_pipeline
+from opus.video.pipeline.items import ACTIVE_STATES as VIDEO_ACTIVE
 from opus.settings_store import (
     DIR_KEYS,
     SettingsValidationError,
@@ -46,6 +49,25 @@ async def ready(session: AsyncSession = Depends(get_session)):
     """
     await session.execute(text("SELECT 1"))
     return {"ok": True}
+
+
+@router.get("/activity")
+async def activity(session: AsyncSession = Depends(get_session)):
+    """What this module is busy with right now: the passes at work, the step the
+    photo pipeline is on, how many downloads are in flight, and the load on the
+    host it stands on."""
+    music = await session.scalar(select(func.count()).select_from(MusicDownload)
+                                 .where(MusicDownload.status.not_in(DOWNLOAD_SETTLED)))
+    video = await session.scalar(select(func.count()).select_from(VideoDownload)
+                                 .where(VideoDownload.state.in_(VIDEO_ACTIVE)))
+    try:
+        load = [round(one, 2) for one in os.getloadavg()]
+    except OSError:
+        load = []
+    return {"passes": passes.running(),
+            "photos": photo_pipeline.state["doing"],
+            "downloads": {"music": music, "video": video},
+            "load": load, "cores": os.cpu_count()}
 
 
 @router.get("/storage")
