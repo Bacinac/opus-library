@@ -54,20 +54,14 @@ async def ready(session: AsyncSession = Depends(get_session)):
 @router.get("/activity")
 async def activity(session: AsyncSession = Depends(get_session)):
     """What this module is busy with right now: the passes at work, the step the
-    photo pipeline is on, how many downloads are in flight, and the load on the
-    host it stands on."""
+    photo pipeline is on and how many downloads are in flight."""
     music = await session.scalar(select(func.count()).select_from(MusicDownload)
                                  .where(MusicDownload.status.not_in(DOWNLOAD_SETTLED)))
     video = await session.scalar(select(func.count()).select_from(VideoDownload)
                                  .where(VideoDownload.state.in_(VIDEO_ACTIVE)))
-    try:
-        load = [round(one, 2) for one in os.getloadavg()]
-    except OSError:
-        load = []
     return {"passes": passes.running(),
             "photos": photo_pipeline.state["doing"],
-            "downloads": {"music": music, "video": video},
-            "load": load, "cores": os.cpu_count()}
+            "downloads": {"music": music, "video": video}}
 
 
 @router.get("/storage")
