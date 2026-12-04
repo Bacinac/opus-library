@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from conftest import run
 from opus import acquire, db
-from opus.models import Artist, MusicDownload, MusicDownloadStatus, Release, ReleaseStatus
+from opus.models import (Artist, MusicDownload, MusicDownloadStatus, Release, ReleaseStatus,
+                         Track)
+from opus.music.metadata import tracklists
 from opus.music.pipeline import adopt
 from opus.settings_store import RuntimeConfig
 from test_music_import import flac
@@ -52,13 +54,17 @@ def hand(clean, tmp_path, monkeypatch):
     return state
 
 
-async def _catalogue(status=ReleaseStatus.WANTED) -> int:
+async def _catalogue(status=ReleaseStatus.WANTED, tracks=True) -> int:
     async with db.SessionLocal() as session:
         artist = Artist(name="Somebody", begin_year=1990)
         session.add(artist)
         await session.flush()
         release = Release(artist_id=artist.id, title="Record", track_count=2, status=status)
         session.add(release)
+        await session.flush()
+        if tracks:
+            session.add_all([Track(release_id=release.id, position=1, title="Morning"),
+                             Track(release_id=release.id, position=2, title="Noon")])
         await session.commit()
         return release.id
 
@@ -126,3 +132,19 @@ def test_a_hand_grab_without_audio_is_not_ours(hand):
                          "landing_path": "/landing/torrent/manual/A Film"})
     run(adopt.adopt_hand_grabs(hand["config"]))
     assert hand["claimed"] == [] and adopt._left == {}
+
+
+def test_a_hand_grab_waits_for_a_tracklist_rather_than_fail_and_lose_its_files(hand, monkeypatch):
+    async def none(session, release):
+        raise tracklists.DiscographyError("no configured source provides a tracklist")
+
+    monkeypatch.setattr(tracklists, "ensure_tracks", none)
+    hand["job"]("j5", "Somebody - Record")
+
+    async def scenario():
+        await _catalogue(tracks=False)
+        await adopt.adopt_hand_grabs(hand["config"])
+        return await _downloads()
+
+    assert run(scenario()) == [] and hand["claimed"] == []
+    assert "has no tracklist" in adopt._left["j5"]

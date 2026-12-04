@@ -21,6 +21,7 @@ from opus.db import SessionLocal
 from opus.models import MusicDownload, MusicDownloadStatus, Release, ReleaseStatus
 from opus.music.channels import enabled_channels
 from opus.music.library import artists, foldermatch
+from opus.music.metadata import tracklists
 from opus.music.tagging import tagger
 from opus.music.pipeline.arrival import landing_folder
 
@@ -96,6 +97,13 @@ async def _adopt(config, channels: dict, job: dict) -> str | None:
                                       MusicDownloadStatus.IMPORTING))))).scalars().all()
         if any(d.status == MusicDownloadStatus.IMPORTING for d in running):
             return f"{artist.name} — {release.title} is being imported from another download"
+        # the importer files songs against the catalogue's tracklist, and an
+        # import that finds none fails and discards the folder with it
+        try:
+            await tracklists.ensure_tracks(session, release)
+        except tracklists.DiscographyError as exc:
+            return f"{artist.name} — {release.title} has no tracklist: {exc}"
+        await session.commit()
         release_id, title = release.id, f"{artist.name} — {release.title}"
 
     try:
