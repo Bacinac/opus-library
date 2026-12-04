@@ -43,7 +43,11 @@ def _resolve_source_dir(download: MusicDownload, config) -> Path:
     reported = download.job_ref.get("directory", "")
     if not reported:
         raise tagger.ImportError_(f"download {download.id} reports no folder")
+    return landing_folder(reported, config)
 
+
+def landing_folder(reported: str, config) -> Path:
+    """OPUS's path to a landed folder, as this app's mount sees it."""
     root = Path(config.get("opus_landing_root"))
     try:
         relative = Path(reported).relative_to(root)

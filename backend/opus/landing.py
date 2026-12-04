@@ -34,7 +34,7 @@ from opus.settings_store import current_runtime
 log = logging.getLogger("opus.landing")
 
 # the divisions of the zone itself: engines and namespaces, never their contents
-_KEEP_WHOLE = {".incomplete", "movies", "music", "newsgroup", "real_debrid",
+_KEEP_WHOLE = {".incomplete", "manual", "movies", "music", "newsgroup", "real_debrid",
                "series", "soulseek", "stream", "torrent", "tv",
                "video", "videos", "complete", "incomplete"}
 

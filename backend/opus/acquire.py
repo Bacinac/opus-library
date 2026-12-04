@@ -137,6 +137,30 @@ async def grab(config, grab_ref: dict, namespace: str, *, idempotency_key: str |
         raise AcquireError(f"OPUS refused the grab: {exc!r}") from exc
 
 
+async def unclaimed(config) -> list[dict]:
+    """Finished grabs nobody owns — what the administrator took by hand on OPUS's
+    own search page — each with the engine it came from and where it landed."""
+    http = await _client(config)
+    try:
+        resp = await http.get("/jobs/unclaimed", timeout=30)
+        resp.raise_for_status()
+        return list(resp.json())
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        raise AcquireError(f"OPUS would not list the hand grabs: {exc!r}") from exc
+
+
+async def claim(config, job_id: str) -> None:
+    """Take an owner-less job over, so it is followed and dropped as our own."""
+    http = await _client(config)
+    try:
+        resp = await http.post(f"/jobs/{job_id}/claim", timeout=30)
+    except httpx.HTTPError as exc:
+        raise AcquireError(f"OPUS unreachable claiming job {job_id}: {exc}") from exc
+    if resp.is_error:
+        raise AcquireError(f"OPUS would not hand over job {job_id}: "
+                           f"{resp.status_code} {_said(resp)}")
+
+
 def _said(resp: httpx.Response) -> str:
     try:
         return str(resp.json()["detail"])

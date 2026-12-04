@@ -262,3 +262,18 @@ def test_only_a_job_still_at_nothing_past_its_grace_is_stalled():
     assert not acquire.stalled(acquire.JobStatus("downloading", progress=0.01),
                                now - acquire.STALLED_GRACE * 2)
     assert not acquire.stalled(acquire.JobStatus("unknown"), now - acquire.STALLED_GRACE * 2)
+
+
+def test_hand_grabs_are_listed_and_a_refused_claim_is_loud(downloads):
+    downloads.answers[("GET", "/api/jobs/unclaimed")] = httpx.Response(
+        200, json=[{"id": "h1", "engine": "tidal", "landing_path": "/landing/stream/manual/x"}])
+    downloads.answers[("POST", "/api/jobs/h1/claim")] = httpx.Response(
+        409, json={"detail": "job h1 already belongs to a module"})
+
+    async def scenario():
+        listed = await acquire.unclaimed(CONFIG)
+        with pytest.raises(acquire.AcquireError, match="already belongs"):
+            await acquire.claim(CONFIG, "h1")
+        return listed
+
+    assert [j["id"] for j in run(scenario())] == ["h1"]

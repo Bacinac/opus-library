@@ -12,7 +12,7 @@ from opus.config import settings
 from opus.db import SessionLocal
 from opus.models import MusicDownload, MusicDownloadStatus
 from opus.settings_store import current_runtime
-from opus.music.pipeline import grab, importer, state
+from opus.music.pipeline import adopt, grab, importer, state
 
 log = logging.getLogger("opus.music.pipeline")
 
@@ -31,6 +31,12 @@ async def poll_downloads_loop():
 
 
 async def _poll_once():
+    try:
+        await adopt.adopt_hand_grabs(await current_runtime())
+    except Exception:
+        # the hand grabs wait for the next round; what this app grabbed itself
+        # must still be followed
+        log.exception("adopting the hand grabs failed")
     async with SessionLocal() as session:
         result = await session.execute(
             select(MusicDownload).where(MusicDownload.status == MusicDownloadStatus.DOWNLOADING)

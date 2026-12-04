@@ -29,7 +29,7 @@ from opus.music.textnorm import album_score, same_name
 log = logging.getLogger("opus.libimport")
 
 
-def _rank_candidates(releases: list[Release], tag_album: str,
+def rank_candidates(releases: list[Release], tag_album: str,
                      file_count: int) -> list[tuple[float, Release]]:
     """The releases whose title matches the folder's album, ranked — shared by
     the fast gate and the full matcher."""
@@ -58,7 +58,7 @@ async def _fast_gate(session, artist: Artist, tag_album: str,
     top-ranked row is often the bare title while the adopted one carries a
     '(Special Edition)'-style qualifier, so ANY complete candidate counts."""
     releases = await _artist_releases(session, artist)
-    for _, release in _rank_candidates(releases, tag_album, len(files)):
+    for _, release in rank_candidates(releases, tag_album, len(files)):
         if release.status != ReleaseStatus.COMPLETE:
             continue
         linked = (await session.execute(
@@ -110,7 +110,7 @@ async def match_folder(catalog: CatalogClient, discogs: DiscogsClient | None,
             select(MusicFile).where(MusicFile.path.in_(paths))
         )).scalars().all()
         evaluated = await _evaluate_editions(
-            session, _rank_candidates(releases, tag_album, len(files)), rows,
+            session, rank_candidates(releases, tag_album, len(files)), rows,
             tag_album, directory, len(files))
 
         best_now = max(
