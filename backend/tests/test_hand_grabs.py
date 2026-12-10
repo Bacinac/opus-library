@@ -148,3 +148,30 @@ def test_a_hand_grab_waits_for_a_tracklist_rather_than_fail_and_lose_its_files(h
 
     assert run(scenario()) == [] and hand["claimed"] == []
     assert "has no tracklist" in adopt._left["j5"]
+
+
+def test_a_hand_grab_whose_folder_is_gone_is_dropped(hand, monkeypatch):
+    dropped = []
+
+    async def drop(_config, job_ref):
+        dropped.append(job_ref["job"])
+
+    monkeypatch.setattr(acquire, "drop", drop)
+    hand["job"]("j1", "Somebody - Record")
+    hand["jobs"].append({"id": "j5", "engine": "tidal", "title": "Gone - Album",
+                         "landing_path": "/landing/stream/manual/Gone - Album"})
+    run(adopt.adopt_hand_grabs(hand["config"]))
+    assert "j5" in hand["claimed"] and dropped == ["j5"] and "j5" not in adopt._left
+
+
+def test_a_hand_grab_is_kept_when_the_landing_zone_is_not_mounted(hand, monkeypatch):
+    dropped = []
+
+    async def drop(_config, job_ref):
+        dropped.append(job_ref["job"])
+
+    monkeypatch.setattr(acquire, "drop", drop)
+    hand["jobs"].append({"id": "j6", "engine": "tidal", "title": "Gone - Album",
+                         "landing_path": "/landing/stream/manual/Gone - Album"})
+    run(adopt.adopt_hand_grabs(hand["config"]))
+    assert hand["claimed"] == [] and dropped == [] and "j6" in adopt._left

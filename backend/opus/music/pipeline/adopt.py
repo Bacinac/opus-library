@@ -63,11 +63,36 @@ async def adopt_hand_grabs(config) -> None:
             log.warning("hand grab %r left in the landing zone: %s", job["title"], reason)
 
 
+def _gone(reported: str, config) -> bool:
+    """Whether the job's folder is really gone, and not merely out of sight: the
+    landing zone itself is mounted and holds other folders."""
+    landing = Path(config.get("opus_landing_dir"))
+    try:
+        local = landing / Path(reported).relative_to(Path(config.get("opus_landing_root")))
+    except ValueError:
+        return False
+    return not local.exists() and landing.is_dir() and any(landing.iterdir())
+
+
+async def _forget(config, job: dict) -> None:
+    """A hand grab with no files left has nothing to adopt, and OPUS would list
+    it for ever: it is taken over and dropped."""
+    await acquire.claim(config, job["id"])
+    await acquire.drop(config, {"job": job["id"]})
+    log.info("hand grab %r dropped: its folder is gone from the landing zone", job["title"])
+
+
 async def _adopt(config, channels: dict, job: dict) -> str | None:
     try:
         folder = landing_folder(job["landing_path"], config)
     except tagger.ImportError_ as exc:
-        return str(exc)
+        if not await asyncio.to_thread(_gone, job["landing_path"], config):
+            return str(exc)
+        try:
+            await _forget(config, job)
+        except AcquireError as forgot:
+            return str(forgot)
+        return None
     files = await asyncio.to_thread(_audio, folder)
     if not files:
         return None  # not music: the video half's business, not ours
