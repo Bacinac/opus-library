@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 
 instance="${1:-prod}"
 destination="${2:-/mnt/docker/_exports/deploy-backups}"
-read -r _ ssh_host lxc_id _ _ < <(
+read -r _ ssh_host guest _ < <(
     grep -E "^${instance}[[:space:]]" deploy/hosts.conf
 ) || { echo "unknown instance: ${instance}" >&2; exit 1; }
-[[ "$lxc_id" =~ ^[0-9]+$ ]] || { echo "invalid LXC id in deploy/hosts.conf" >&2; exit 2; }
+[[ "$guest" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "invalid guest name in deploy/hosts.conf" >&2; exit 2; }
 
 # Dumps contain account data and service configuration. Keep them outside the
 # checkout, unreadable by other local users, and never print their content.
@@ -23,7 +23,7 @@ partial="${archive}.partial"
 trap 'rm -f "$partial"' EXIT
 
 echo "==> dumping Library database from ${instance}"
-ssh "$ssh_host" "sudo pct exec ${lxc_id} -- docker exec -i opus_library_postgres \\
+ssh "$ssh_host" "incus exec ${guest} --mode=non-interactive -- docker exec -i opus_library_postgres \\
     pg_dump -U opus --format=custom --no-owner --no-privileges opus" >"$partial"
 test -s "$partial" || { echo "database dump is empty" >&2; exit 1; }
 
