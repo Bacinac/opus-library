@@ -98,6 +98,7 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                     continue
                 if not e.air_date or e.air_date > today:
                     continue
+                name = f"{series.title} S{season.number:02d}E{e.number:02d}"
                 try:
                     candidates = await search.search_candidates(
                         config, episode=await items.episode_with_series(session, e.id),
@@ -108,14 +109,11 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                     taken = await grab.take(
                         session, config, candidates,
                         await grab.rejected_posts(session, episode_id=e.id), episode=e)
-                    if taken is not None:
-                        log.info("monitor: grabbed %s S%02dE%02d — %s",
-                                 series.title, season.number, e.number, taken[0].title)
-                    elif candidates:
-                        log.warning("monitor: every release for %s S%02dE%02d has already failed",
-                                    series.title, season.number, e.number)
                 except AcquireError as exc:
                     log.warning("monitor: episode %s grab failed: %s", e.id, exc)
+                    await _searched(session, e, f"search failed: {exc}")
+                    continue
+                await _searched(session, e, _outcome(name, candidates, taken))
 
     # released monitored movies with no file: search keeps returning nothing
     # until a release exists, then it grabs
@@ -133,12 +131,30 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
             taken = await grab.take(
                 session, config, candidates,
                 await grab.rejected_posts(session, movie_id=movie.id), movie=movie)
-            if taken is not None:
-                log.info("monitor: grabbed movie %s — %s", movie.title, taken[0].title)
-            elif candidates:
-                log.warning("monitor: every release for movie %s has already failed", movie.title)
         except AcquireError as exc:
             log.warning("monitor: movie %s grab failed: %s", movie.id, exc)
+            await _searched(session, movie, f"search failed: {exc}")
+            continue
+        await _searched(session, movie, _outcome(f"movie {movie.title}", candidates, taken))
+
+
+def _outcome(name: str, candidates, taken) -> str:
+    """What one look for a wanted item came to, said once in the log and kept
+    on the item, so one that never arrives shows why."""
+    if taken is not None:
+        log.info("monitor: grabbed %s — %s", name, taken[0].title)
+        return f"grabbed {taken[0].title}"
+    if candidates:
+        log.warning("monitor: every release for %s has already failed", name)
+        return f"all {len(candidates)} releases have already failed"
+    log.info("monitor: no release found for %s", name)
+    return "no release found"
+
+
+async def _searched(session, item: Movie | Episode, outcome: str) -> None:
+    item.searched_at = datetime.datetime.now(datetime.UTC)
+    item.search_outcome = outcome
+    await session.commit()
 
 
 def _shelf_takes(config: RuntimeConfig, kind: str) -> bool:
@@ -173,6 +189,8 @@ async def monitor_loop():
 async def _monitor_round():
     async with SessionLocal() as session:
         config = await current_runtime()
-        ok, _ = await tmdb.health(config)
-        if ok:
-            await _monitor_pass(session, config)
+        ok, detail = await tmdb.health(config)
+        if not ok:
+            log.warning("monitor: pass skipped, TMDB does not answer: %s", detail)
+            return
+        await _monitor_pass(session, config)

@@ -30,9 +30,10 @@ APP = "library"
 # failed: right after a grab there is a window where the job is not visible yet
 UNACCOUNTED_GRACE = timedelta(minutes=10)
 
-# how long a job may sit at nothing before its post is given up on: a torrent
-# nobody seeds is "downloading" in the client's eyes for ever, and kept the
-# episode it was for off the next release for days
+# how long a job may go without its progress moving before its source is given
+# up on: a torrent whose seeders left at 37 % and a peer who queued us and went
+# away are both "downloading" in the client's eyes for ever. Measured from the
+# last move, not from the grab: albums that took two days still arrived.
 STALLED_GRACE = timedelta(hours=24)
 
 
@@ -185,10 +186,19 @@ async def job_status(config, job_ref: dict) -> JobStatus:
             state=job["state"],
             progress=job.get("progress") or 0.0,
             detail=job.get("error") or job.get("detail") or "",
+            files=_files(job.get("files")),
             directory=job.get("landing_path") or None,
         )
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise AcquireError(f"OPUS status failed: {exc!r}") from exc
+
+
+def _files(declared) -> list[dict]:
+    """The files a job holds, once its engine knows them; an older Downloads,
+    or one that does not know yet, sends none."""
+    if not declared:
+        return []
+    return [{"name": str(f["name"]), "size": f.get("size")} for f in declared]
 
 
 def unaccounted_for(status: JobStatus, since: datetime) -> bool:
@@ -196,9 +206,15 @@ def unaccounted_for(status: JobStatus, since: datetime) -> bool:
             and datetime.now(timezone.utc) - since > UNACCOUNTED_GRACE)
 
 
-def stalled(status: JobStatus, since: datetime) -> bool:
-    return (status.state in ("queued", "downloading") and status.progress <= 0
-            and datetime.now(timezone.utc) - since > STALLED_GRACE)
+def progressed(status: JobStatus, progress: float | None) -> bool:
+    """Whether the job moved since the row last recorded `progress`."""
+    return status.progress != (progress or 0.0)
+
+
+def stalled(status: JobStatus, progress_at: datetime) -> bool:
+    """A job still running whose progress has not moved since `progress_at`."""
+    return (status.state in ("queued", "downloading")
+            and datetime.now(timezone.utc) - progress_at > STALLED_GRACE)
 
 
 async def drop(config, job_ref: dict) -> None:

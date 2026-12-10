@@ -197,6 +197,16 @@ async def _adopted_file(session, config: RuntimeConfig, dl: VideoDownload) -> Pa
     return None
 
 
+def _contents(source: Path, shown: int = 5) -> str:
+    if source.is_file():
+        return source.name
+    names = sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file())
+    if not names:
+        return "nothing"
+    more = f" and {len(names) - shown} more" if len(names) > shown else ""
+    return ", ".join(names[:shown]) + more
+
+
 async def import_download(session, config: RuntimeConfig, dl: VideoDownload,
                            directory: str) -> None:
     source_dir = completed_dir(config, directory) if directory else None
@@ -209,9 +219,11 @@ async def import_download(session, config: RuntimeConfig, dl: VideoDownload,
         # them is recoverable.
         adopted = await _adopted_file(session, config, dl)
         if adopted is None:
-            raise ImportFailure(
-                f"completed download not found at {source_dir}" if source_dir
-                else "the completed download folder was never recorded")
+            if source_dir is None:
+                raise ImportFailure("the completed download folder was never recorded")
+            if source_dir.exists():
+                raise ImportFailure(f"the release holds no video file: {_contents(source_dir)}")
+            raise ImportFailure(f"completed download not found at {source_dir}")
         source = dest = adopted
     else:
         source = videos[0]

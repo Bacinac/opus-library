@@ -190,6 +190,8 @@ def _movie_json(movie: Movie, status: dict, lang: str = "en") -> dict:
         "genres": movie.genres, "studios": movie.studios,
         "directors": movie.directors, "cast": movie.cast,
         "monitored": movie.monitored, "subtitle_override": movie.subtitle_override,
+        "searched_at": movie.searched_at.isoformat() if movie.searched_at else None,
+        "search_outcome": movie.search_outcome,
         **status,
     }
 

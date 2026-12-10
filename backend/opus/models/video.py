@@ -53,6 +53,10 @@ class Movie(Base):
     added_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # the resolution that was on offer when a lower one was taken for speed
     upgrade_to: Mapped[str | None] = mapped_column(String)
+    # when the monitor last looked for it and what it found, so a film that
+    # never arrives says why
+    searched_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    search_outcome: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     files: Mapped[list["VideoFile"]] = relationship(back_populates="movie")
 
@@ -114,6 +118,8 @@ class Episode(Base):
     runtime_min: Mapped[int | None] = mapped_column(Integer)
     monitored: Mapped[bool] = mapped_column(Boolean, default=True)
     upgrade_to: Mapped[str | None] = mapped_column(String)
+    searched_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    search_outcome: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     season: Mapped[Season] = relationship(back_populates="episodes")
     files: Mapped[list["VideoFile"]] = relationship(back_populates="episode")
@@ -332,6 +338,9 @@ class VideoDownload(Base):
     # queued | downloading | downloaded | imported | waiting_subtitles | failed
     state: Mapped[str] = mapped_column(String, default="queued", index=True)
     progress: Mapped[float] = mapped_column(Float, default=0.0)
+    # when `progress` last moved: a post is given up on by this, not by age
+    progress_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now())
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime.datetime] = mapped_column(

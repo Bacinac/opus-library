@@ -44,8 +44,9 @@ async def _film(tmdb_id: int = 1) -> int:
 
 async def _download(movie_id: int, **fields) -> int:
     async with db.SessionLocal() as session:
-        row = VideoDownload(kind="movie", movie_id=movie_id, channel="sabnzbd",
-                            **{"release_title": "Film.2020.1080p", "state": "queued",
+        row = VideoDownload(kind="movie", movie_id=movie_id,
+                            **{"channel": "sabnzbd", "release_title": "Film.2020.1080p",
+                               "state": "queued",
                                "job_ref": {"job": "j1"}, **fields})
         session.add(row)
         await session.flush()
@@ -148,33 +149,49 @@ def test_a_job_forgotten_past_the_grace_fails_and_the_next_release_is_asked_for(
     assert poll.replaced == [lost] and poll.dropped == [{"job": "j1"}]
 
 
-def test_a_job_still_at_nothing_inside_the_stall_grace_is_left_downloading(poll):
+def test_a_job_that_has_not_moved_inside_the_stall_grace_is_left_downloading(poll):
     film = run(_film())
-    fresh = run(_download(film, state="downloading", created_at=ago(acquire.STALLED_GRACE - HOUR)))
-    poll.statuses["j1"] = JobStatus("downloading", progress=0.0, detail="metaDL — 0 seeds")
+    fresh = run(_download(film, state="downloading", progress=0.37,
+                          created_at=ago(DAY * 5), progress_at=ago(acquire.STALLED_GRACE - HOUR)))
+    poll.statuses["j1"] = JobStatus("downloading", progress=0.37, detail="0 seeds")
     poll.once()
 
     row = run(_row(fresh))
-    assert (row.state, row.detail) == ("downloading", "metaDL — 0 seeds")
+    assert (row.state, row.detail) == ("downloading", "0 seeds")
     assert poll.dropped == [] and poll.replaced == []
 
 
-def test_a_job_still_at_nothing_past_the_grace_is_dropped_buried_and_replaced(poll):
+def test_a_job_that_moves_is_kept_however_old_and_its_clock_restarts(poll):
     film = run(_film())
-    dead = run(_download(film, state="downloading", release_guid="g-dead",
-                         created_at=ago(acquire.STALLED_GRACE + HOUR)))
-    poll.statuses["j1"] = JobStatus("downloading", progress=0.0, detail="metaDL — 0 seeds")
+    slow = run(_download(film, state="downloading", progress=0.37,
+                         created_at=ago(DAY * 2), progress_at=ago(acquire.STALLED_GRACE + HOUR)))
+    poll.statuses["j1"] = JobStatus("downloading", progress=0.38, detail="3 kB/s")
+    poll.once()
+
+    row = run(_row(slow))
+    assert (row.state, row.progress) == ("downloading", 0.38)
+    assert ago(MINUTE) < row.progress_at
+    assert poll.dropped == [] and poll.replaced == []
+
+
+@pytest.mark.parametrize("progress", [0.0, 0.37])
+def test_a_job_that_has_not_moved_past_the_grace_is_dropped_buried_and_replaced(poll, progress):
+    film = run(_film())
+    dead = run(_download(film, state="downloading", release_guid="g-dead", progress=progress,
+                         progress_at=ago(acquire.STALLED_GRACE + HOUR)))
+    poll.statuses["j1"] = JobStatus("downloading", progress=progress, detail="0 seeds")
     poll.once()
 
     row = run(_row(dead))
-    assert (row.state, row.detail) == ("failed", "nothing came in 24 h: metaDL — 0 seeds")
+    assert (row.state, row.detail) == (
+        "failed", f"no progress in 24 h at {progress:.0%}: 0 seeds")
     assert poll.dropped == [{"job": "j1"}] and poll.replaced == [dead]
     assert run(_dead_posts()) == ["g-dead"]
 
 
 def test_a_stalled_job_the_client_would_not_drop_waits_for_the_next_poll(poll):
     film = run(_film())
-    dead = run(_download(film, state="downloading", created_at=ago(acquire.STALLED_GRACE + HOUR)))
+    dead = run(_download(film, state="downloading", progress_at=ago(acquire.STALLED_GRACE + HOUR)))
     poll.statuses["j1"] = JobStatus("downloading", progress=0.0, detail="metaDL — 0 seeds")
 
     async def refusing(config, job_ref):
@@ -915,3 +932,134 @@ def test_the_monitor_does_not_search_for_a_shelf_that_refuses_files(
     _pass_over(run(_monitored_film()))
 
     assert asked == [] and releases.grabbed == []
+
+
+@pytest.mark.parametrize(("files", "protocol", "fake"), [
+    ([{"name": "Abbott.Elementary.S06E06.1080p.exe", "size": 9}], "torrent", True),
+    ([{"name": "Abbott.Elementary.S06E06.1080p.zip", "size": 9}], "torrent", True),
+    ([{"name": "Show/Show.S01E01.mkv", "size": 9}, {"name": "Show/setup.msi"}], "usenet", True),
+    ([{"name": "Show/Show.S01E01.mkv", "size": 9}, {"name": "Show/info.nfo"}], "torrent", False),
+    ([{"name": "Show.S01E01.part01.rar", "size": 9}], "usenet", False),
+    ([{"name": "a8f7e6d5c4b3", "size": 9}, {"name": "a8f7e6d5c4b3.par2"}], "usenet", False),
+])
+def test_a_release_is_a_fake_when_it_holds_a_program_or_a_torrent_holds_no_video(
+        files, protocol, fake):
+    assert bool(search.counterfeit(files, protocol)) is fake
+
+
+def test_fakes_leave_the_list_for_good_and_do_not_use_up_the_inspections(clean, monkeypatch):
+    held = {"fake-1": [{"name": "Show.S06E06.exe", "size": 9}],
+            "fake-2": [{"name": "Show.S06E06.zip", "size": 9}],
+            "real": [{"name": "Show.S06E06.mkv", "size": 9}]}
+    asked = []
+
+    async def inspect(config, grab_ref):
+        asked.append(grab_ref["guid"])
+        return {"available": True, "files": held[grab_ref["guid"]]}
+
+    monkeypatch.setattr(acquire, "inspect", inspect)
+    offered = [Candidate(channel="qbittorrent", title=f"Show.S06E06.{guid}", size=1,
+                         protocol="torrent", seeders=500, guid=guid, ref={"grab_ref": {"guid": guid}})
+               for guid in ("fake-1", "fake-2", "real")]
+    config = RuntimeConfig({})
+    kept = run(search.refine_candidates(config, offered, profile="1080p", runtime_s=None, depth=1))
+
+    assert [c.guid for c in kept] == ["real"]
+    assert asked == ["fake-1", "fake-2", "real"]
+    assert sorted(run(_dead_posts())) == ["fake-1", "fake-2"]
+
+
+def test_a_magnet_whose_files_give_it_away_is_dropped_before_it_downloads(poll):
+    film = run(_film())
+    fake = run(_download(film, channel="qbittorrent", release_guid="g-fake",
+                         release_title="Film.2020.1080p"))
+    poll.statuses["j1"] = JobStatus("downloading", progress=0.0,
+                                    files=[{"name": "Film.2020.1080p.exe", "size": 9}])
+    poll.once()
+
+    row = run(_row(fake))
+    assert (row.state, row.detail) == (
+        "failed", "fake release, it holds a program: Film.2020.1080p.exe")
+    assert poll.dropped == [{"job": "j1"}] and poll.replaced == [fake]
+    assert run(_dead_posts()) == ["g-fake"]
+
+
+def test_a_completed_release_without_video_says_what_it_held(clean, tmp_path):
+    landing = tmp_path / "landing" / "grab"
+    landing.mkdir(parents=True)
+    (landing / "Film.2020.1080p.exe").write_bytes(b"MZ")
+    config = RuntimeConfig({"opus_landing_root": "/landing",
+                            "opus_landing_dir": str(tmp_path / "landing"),
+                            "movies_dir": str(tmp_path / "movies")})
+
+    async def scenario():
+        download_id = await _download(await _film())
+        async with db.SessionLocal() as session:
+            dl = await session.get(VideoDownload, download_id)
+            await importer.import_download(session, config, dl, "/landing/grab")
+
+    with pytest.raises(importer.ImportFailure,
+                       match="the release holds no video file: Film.2020.1080p.exe"):
+        run(scenario())
+
+
+def test_a_wanted_episode_with_no_release_says_so_on_the_episode_and_in_the_log(
+        releases, monkeypatch, caplog):
+    aired = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+
+    async def said(config, path, **params):
+        if path.endswith("/season/2"):
+            return {"episodes": [{"id": 21, "episode_number": 10, "name": "Finale",
+                                  "air_date": aired, "overview": ""}]}
+        return {"id": 1, "name": "Average Joe", "seasons": [{"season_number": 2}]}
+
+    monkeypatch.setattr(tmdb, "_get", said)
+
+    async def scenario():
+        async with db.SessionLocal() as session:
+            series = Series(tmdb_id=1, title="Average Joe", monitored=True)
+            session.add(series)
+            await session.flush()
+            season = Season(series_id=series.id, number=2, monitored=True)
+            session.add(season)
+            await session.flush()
+            session.add(Episode(season_id=season.id, number=10, title="Finale", monitored=True))
+            await session.commit()
+        async with db.SessionLocal() as session:
+            await monitor._monitor_pass(session, await current_runtime())
+        async with db.SessionLocal() as session:
+            return (await session.execute(select(Episode))).scalar_one()
+
+    with caplog.at_level("INFO", logger="opus.video.pipeline"):
+        episode = run(scenario())
+    assert episode.search_outcome == "no release found"
+    assert ago(MINUTE) < episode.searched_at
+    assert "monitor: no release found for Average Joe S02E10" in caplog.text
+
+
+def test_a_film_taken_by_the_monitor_records_what_it_took(releases):
+    releases.offered.append(release("Film.2020.1080p.WEB-DL"))
+    film = run(_monitored_film())
+    _pass_over(film)
+
+    movie = run(_movie(film))
+    assert movie.search_outcome == "grabbed Film.2020.1080p.WEB-DL"
+
+
+async def _movie(movie_id: int) -> Movie:
+    async with db.SessionLocal() as session:
+        return await session.get(Movie, movie_id)
+
+
+def test_a_pass_tmdb_cannot_answer_is_skipped_out_loud(clean, monkeypatch, caplog):
+    async def down(config):
+        return False, "TMDB unreachable: timed out"
+
+    async def never(session, config):
+        raise AssertionError("the pass ran without TMDB")
+
+    monkeypatch.setattr(tmdb, "health", down)
+    monkeypatch.setattr(monitor, "_monitor_pass", never)
+    run(monitor._monitor_round())
+
+    assert "monitor: pass skipped, TMDB does not answer: TMDB unreachable: timed out" in caplog.text

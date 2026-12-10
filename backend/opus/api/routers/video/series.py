@@ -67,7 +67,11 @@ def _episode_json(config, episode: Episode, active: set[int], lang: str = "en") 
             "monitored": episode.monitored, "status": status,
             # a copy on the shelf and a better one on its way
             "replacing": bool(episode.files) and episode.id in active,
-            "missing_subs": missing, "present_subs": present, "file": file_info}
+            "missing_subs": missing, "present_subs": present, "file": file_info,
+            # the monitor's last look for it, so a wanted episode that never
+            # arrives says why
+            "searched_at": episode.searched_at.isoformat() if episode.searched_at else None,
+            "search_outcome": episode.search_outcome}
 
 
 @router.get("/series")

@@ -5,12 +5,14 @@ import logging
 import re
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from opus.video.channels import prowlarr
 from opus import acquire
 from opus.acquire import AcquireError
 from opus.video.channels.base import Candidate
-from opus.models import Episode, VideoFile, Movie, Season
+from opus.db import SessionLocal
+from opus.models import DeadPost, Episode, VideoFile, Movie, Season
 from opus.settings_store import RuntimeConfig
 from opus.video.pipeline import score
 
@@ -20,6 +22,9 @@ log = logging.getLogger("opus.video.pipeline")
 VIDEO_SUFFIXES = (".mkv", ".mp4", ".avi", ".m4v", ".mov", ".ts", ".m2ts", ".webm")
 ARCHIVE_SUFFIXES = (".rar", ".zip", ".7z")
 ARCHIVE_PART = re.compile(r"\.r\d\d$|\.part\d+\.rar$|\.\d{3}$")
+# what an episode or a film never carries. Ten failed episode downloads in a
+# fortnight were one file each, a program dressed in the episode's name
+EXECUTABLE_SUFFIXES = (".exe", ".scr", ".bat", ".cmd", ".lnk", ".msi")
 # how many of the best-scoring releases are asked what they actually hold. Each
 # one is a request, and the answer only changes the order near the top
 INSPECT_DEPTH = 6
@@ -48,24 +53,68 @@ def _payload(files: list[dict]) -> tuple[int, str]:
     return 0, "unreadable"
 
 
+def counterfeit(files: list[dict], protocol: str) -> str | None:
+    """Why a release whose files are these cannot be the film or episode it is
+    named after, or None. A torrent arrives as it was seeded and nothing here
+    unpacks it, so one without a video file holds nothing to import; a usenet
+    post is unpacked, and its file names are often obfuscated, so only a
+    program condemns it."""
+    names = [str(f.get("name") or "") for f in files]
+    programs = [n for n in names if n.lower().endswith(EXECUTABLE_SUFFIXES)]
+    if programs:
+        return f"fake release, it holds a program: {', '.join(programs[:3])}"
+    if protocol == "torrent" and _payload(files)[1] != "video":
+        return f"fake release, it holds no video file: {', '.join(names[:5])}"
+    return None
+
+
+async def _bury_fakes(fakes: list[tuple[Candidate, str]]) -> None:
+    """A fake is never offered again: its post goes where the failed ones go."""
+    posts = [{"guid": c.guid, "release_title": c.title, "detail": reason}
+             for c, reason in fakes if c.guid]
+    if not posts:
+        return
+    async with SessionLocal() as session:
+        await session.execute(insert(DeadPost).values(posts)
+                              .on_conflict_do_nothing(index_elements=[DeadPost.guid]))
+        await session.commit()
+
+
 async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], *,
                             profile: str, runtime_s: float | None,
                             depth: int = INSPECT_DEPTH) -> list[Candidate]:
-    """Ask the best few what they actually hold, then score them on the answer.
+    """Ask the best few what they actually hold, then score them on the answer;
+    a release whose files give it away as a fake leaves the list.
 
     Only the best few: every answer is a request, and a release that the name
-    already ranks fortieth is not going to win on its file list."""
-    for c in candidates[:depth]:
+    already ranks fortieth is not going to win on its file list. A fake does
+    not count among them, since it is fakes that float to the top on their
+    seeders."""
+    fakes: list[tuple[Candidate, str]] = []
+    answered = 0
+    for c in candidates:
+        if answered >= depth:
+            break
         try:
             declared = await acquire.inspect(config, c.ref["grab_ref"])
         except AcquireError as exc:
             log.debug("inspect failed for %s: %s", c.title, exc)
+            answered += 1
             continue
         files = declared.get("files") or []
+        if files and (reason := counterfeit(files, c.protocol)):
+            fakes.append((c, reason))
+            continue
+        answered += 1
         if not files:
             continue
         c.payload, c.declared = _payload(files)
         score.score_candidate(config, c, profile=profile, runtime_s=runtime_s)
+    if fakes:
+        log.warning("%d fake releases left out: %s", len(fakes),
+                    "; ".join(f"{c.title} ({reason})" for c, reason in fakes))
+        await _bury_fakes(fakes)
+        candidates = [c for c in candidates if all(c is not f for f, _ in fakes)]
     return score.ranked(config, candidates)
 
 

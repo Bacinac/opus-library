@@ -454,6 +454,9 @@ class MusicDownload(Base):
     score: Mapped[float | None] = mapped_column()
     job_ref: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
+    progress: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    # when `progress` last moved: a source is given up on by this, not by age
+    progress_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

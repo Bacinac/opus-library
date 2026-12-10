@@ -3,6 +3,7 @@ importer."""
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select
@@ -15,7 +16,7 @@ from opus.db import SessionLocal
 from opus.models import VideoDownload, WebChannel, WebVideo
 from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.subtitles.probe import ProbeError
-from opus.video.pipeline import grab, importer, naming
+from opus.video.pipeline import grab, importer, naming, search
 
 log = logging.getLogger("opus.video.pipeline")
 
@@ -132,6 +133,10 @@ async def _drop_landing(config: RuntimeConfig, download_id: int, channel: str,
         log.warning("cleanup failed for download %s: %s", download_id, exc)
 
 
+def _protocol(channel: str) -> str:
+    return {"qbittorrent": "torrent", "sabnzbd": "usenet"}.get(channel, channel)
+
+
 async def _download_ids(session, states: tuple[str, ...]) -> list[int]:
     """The rows to work through, as ids rather than as objects. A rollback
     anywhere in the sweep expires every object the session is holding, and the
@@ -174,9 +179,16 @@ async def poll_downloads_loop():
                         dl.detail = str(exc)
                         await session.commit()
                         continue
+                    if acquire.progressed(status, dl.progress):
+                        dl.progress_at = datetime.now(timezone.utc)
                     lost = acquire.unaccounted_for(status, dl.created_at)
-                    stalled = acquire.stalled(status, dl.created_at)
-                    if stalled:
+                    stalled = acquire.stalled(status, dl.progress_at)
+                    # a magnet names its files only once its metadata is in, so
+                    # a fake the search could not see through is caught here,
+                    # before a byte of it is fetched
+                    fake = (status.state in ("queued", "downloading") and status.files
+                            and search.counterfeit(status.files, _protocol(dl.channel)))
+                    if stalled or fake:
                         # the client would keep the job for ever; a drop that
                         # fails leaves the row for the next poll to try again
                         try:
@@ -186,15 +198,16 @@ async def poll_downloads_loop():
                             await session.commit()
                             continue
                     dl.progress = status.progress
-                    dl.detail = (f"{dl.channel} lost the job: {status.detail}" if lost
-                                 else f"nothing came in {acquire.STALLED_GRACE.total_seconds() / 3600:g} h: "
-                                      f"{status.detail}" if stalled
+                    dl.detail = (fake if fake
+                                 else f"{dl.channel} lost the job: {status.detail}" if lost
+                                 else f"no progress in {acquire.STALLED_GRACE.total_seconds() / 3600:g} h "
+                                      f"at {status.progress:.0%}: {status.detail}" if stalled
                                  else status.detail)
-                    if status.state == "failed" or lost or stalled:
+                    if status.state == "failed" or lost or stalled or fake:
                         dl.state = "failed"
                         await grab.bury(session, dl)
                         await session.commit()
-                        if not stalled:
+                        if not (stalled or fake):
                             await _drop_landing(config, dl.id, dl.channel, dl.job_ref)
                         await grab.try_next_release(session, config, dl)
                     elif status.state == "complete":

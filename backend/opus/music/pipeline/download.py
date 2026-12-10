@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -84,12 +85,34 @@ async def _poll_once():
         state.live[download.id] = {
             "progress": status.progress,
             "detail": status.detail,
-            "files": status.files,
+            # the queue page reads each file's state; Downloads names only the files
+            "files": [{"state": status.state, **f} for f in status.files],
         }
         if status.state == "unknown":
             if acquire.unaccounted_for(status, download.created_at):
                 await grab.fail(download.id,
                             f"{download.channel} lost the job: {status.detail}")
+            continue
+        progress_at = download.progress_at
+        if acquire.progressed(status, download.progress):
+            progress_at = datetime.now(timezone.utc)
+            async with SessionLocal() as session:
+                row = await session.get(MusicDownload, download.id)
+                if row is None:
+                    continue
+                row.progress, row.progress_at = status.progress, progress_at
+                await session.commit()
+        if acquire.stalled(status, progress_at):
+            # a peer who queued us and left keeps the album from every other
+            # source; a drop that fails leaves the row for the next poll
+            try:
+                await channel.drop_job(download.job_ref)
+            except AcquireError as exc:
+                log.error("dropping stalled download %s failed: %s", download.id, exc)
+                continue
+            await grab.fail(download.id, (
+                f"no progress in {acquire.STALLED_GRACE.total_seconds() / 3600:g} h "
+                f"at {status.progress:.0%}: {status.detail}"))
             continue
         if status.state == "failed":
             await grab.fail(download.id, status.detail)

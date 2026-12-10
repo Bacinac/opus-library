@@ -253,15 +253,37 @@ def test_only_a_job_unknown_past_its_grace_is_unaccounted_for():
                                        now - acquire.UNACCOUNTED_GRACE * 2)
 
 
-def test_only_a_job_still_at_nothing_past_its_grace_is_stalled():
+def test_only_a_running_job_unmoved_past_its_grace_is_stalled():
     now = datetime.datetime.now(datetime.UTC)
-    idle = acquire.JobStatus("downloading", progress=0.0, detail="metaDL — 0 seeds")
-    assert not acquire.stalled(idle, now - acquire.STALLED_GRACE / 2)
-    assert acquire.stalled(idle, now - acquire.STALLED_GRACE * 2)
+    halfway = acquire.JobStatus("downloading", progress=0.37)
+    assert not acquire.stalled(halfway, now - acquire.STALLED_GRACE / 2)
+    assert acquire.stalled(halfway, now - acquire.STALLED_GRACE * 2)
     assert acquire.stalled(acquire.JobStatus("queued"), now - acquire.STALLED_GRACE * 2)
-    assert not acquire.stalled(acquire.JobStatus("downloading", progress=0.01),
-                               now - acquire.STALLED_GRACE * 2)
-    assert not acquire.stalled(acquire.JobStatus("unknown"), now - acquire.STALLED_GRACE * 2)
+    for settled in ("complete", "failed", "unknown"):
+        assert not acquire.stalled(acquire.JobStatus(settled), now - acquire.STALLED_GRACE * 2)
+
+
+def test_progress_is_a_move_only_when_it_changed():
+    assert acquire.progressed(acquire.JobStatus("downloading", progress=0.4), 0.37)
+    assert not acquire.progressed(acquire.JobStatus("downloading", progress=0.37), 0.37)
+    assert not acquire.progressed(acquire.JobStatus("queued"), None)
+
+
+def test_a_job_names_its_files_once_downloads_knows_them(downloads):
+    downloads.answers[("GET", "/api/jobs/7")] = _job(
+        files=[{"name": "Show.S01E01.mkv", "size": 1200}])
+    downloads.answers[("GET", "/api/jobs/8")] = _job()
+
+    async def scenario():
+        try:
+            return (await acquire.job_status(CONFIG, {"job": "7"}),
+                    await acquire.job_status(CONFIG, {"job": "8"}))
+        finally:
+            await acquire.close()
+
+    known, older = run(scenario())
+    assert known.files == [{"name": "Show.S01E01.mkv", "size": 1200}]
+    assert older.files == []
 
 
 def test_hand_grabs_are_listed_and_a_refused_claim_is_loud(downloads):
