@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from guessit import guessit
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -1192,3 +1193,20 @@ def test_a_failed_download_is_replaced_beside_the_poll_one_at_a_time(clean, monk
 
     run(scenario())
     assert most == [1, 1]
+
+
+
+@pytest.mark.parametrize("released, wanted, of", [
+    ("Game.of.Succession.S01E03.1080p.NF.WEB-DL", "Succession", False),
+    ("Succession.2018.S01E03.1080p.WEB-DL", "Succession", True),
+    ("The.Office.S02E01.1080p.WEB-DL", "The Office US", True),
+    ("Paris.The.Great.Saga.S01E01.1080p.WEB-DL", "Paris: The Great Saga", True),
+])
+def test_a_release_is_of_a_series_only_when_one_name_begins_the_other(released, wanted, of):
+    series = SimpleNamespace(title=wanted)
+    numbers = guessit(released)
+    episode = SimpleNamespace(number=numbers["episode"],
+                              season=SimpleNamespace(number=numbers["season"], series=series))
+    c = Candidate(channel="sabnzbd", title=released, size=1, protocol="usenet", guid=released)
+    score.score_candidate(RuntimeConfig({}), c, profile="1080p", runtime_s=None)
+    assert search._release_is_of(c, episode=episode) is of

@@ -176,10 +176,10 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
     return Found(score.ranked(config, candidates), left_out=len(fakes))
 
 
-def _norm_name(value: str) -> str:
+def _name_words(value: str) -> list[str]:
     """A release drops the ampersand as often as it spells it out
     (`Daisy.Jones.The.Six`), so the "and" goes on both sides."""
-    return "".join(w for w in titles.words(value) if w != "and")
+    return [w for w in titles.words(value) if w != "and"]
 
 
 def _numbers(parsed, key: str) -> list[int]:
@@ -200,13 +200,17 @@ def _release_is_of(c: Candidate, *, movie: Movie | None = None,
     minutes long. It downloaded, imported and shelved itself as the wanted
     episode without a single step objecting.
 
-    Containment rather than equality, in both directions: a release is allowed
-    to say more than the catalogue does (`Doctor Who 2005`) and less (`The
-    Office` for `The Office US`). A season pack carries no episode number and
+    One name begins the other, word for word: a release is allowed to say
+    more than the catalogue does (`Doctor Who 2005`) and less (`The Office` for
+    `The Office US`), but not to carry the name inside its own: `Game of
+    Succession` is another show. A season pack carries no episode number and
     is a legitimate answer; a number that disagrees is not."""
-    wanted = _norm_name(movie.title if movie is not None else episode.season.series.title)
-    found = _norm_name(str(c.parsed.get("title") or ""))
-    if not found or not (found in wanted or wanted in found):
+    wanted = _name_words(movie.title if movie is not None else episode.season.series.title)
+    found = _name_words(str(c.parsed.get("title") or ""))
+    if not found or not wanted:
+        return False
+    shorter = min(len(found), len(wanted))
+    if found[:shorter] != wanted[:shorter]:
         return False
     if episode is not None:
         seasons = _numbers(c.parsed, "season")
