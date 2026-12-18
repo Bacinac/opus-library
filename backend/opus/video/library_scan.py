@@ -15,7 +15,6 @@ import difflib
 import json
 import logging
 import re
-import unicodedata
 from pathlib import Path
 
 from guessit import guessit
@@ -25,6 +24,7 @@ from sqlalchemy.orm import selectinload
 
 from opus.db import SessionLocal
 from opus.passes import Pass
+from opus.video import titles
 from opus.video.metadata import tmdb
 from opus.models import (Chapter, Episode, MediaStream, VideoFile, Movie, Season, Series, Setting,
                          Subtitle)
@@ -46,11 +46,7 @@ def _record(path: Path, outcome: str, **extra) -> None:
 
 
 def _norm(s: str) -> str:
-    # accents are folded, not dropped: dropping them made TÁR "t r", and the
-    # older film called Tar won on its title
-    folded = "".join(c for c in unicodedata.normalize("NFKD", (s or "").lower())
-                     if not unicodedata.combining(c))
-    return re.sub(r"[\W_]+", " ", folded).strip()
+    return " ".join(titles.words(s))
 
 
 def find_video_files(directory: Path) -> list[Path]:

@@ -159,14 +159,18 @@ async def try_next_release(session, config: RuntimeConfig, dl: VideoDownload) ->
         if upgrade_to and await held_posts(session, **item):
             candidates = toward(candidates, upgrade_to)
         taken = await take(session, config, candidates, rejected, movie=movie, episode=episode)
-        if taken is None:
-            log.warning("download %s failed and every release for %r has now been tried",
-                        dl.id, dl.release_title)
-            return
-        log.info("download %s failed on %r; grabbed %r instead",
-                 dl.id, dl.release_title, taken[0].title)
     except AcquireError as exc:
         log.warning("could not replace failed download %s: %s", dl.id, exc)
+        if movie or episode:
+            await items.searched(session, movie or episode, f"search failed: {exc}")
+        return
+    await items.searched(session, movie or episode, search.outcome(candidates, taken))
+    if taken is None:
+        log.warning("download %s failed on %r and no release is left to take: %s",
+                    dl.id, dl.release_title, (movie or episode).search_outcome)
+        return
+    log.info("download %s failed on %r; grabbed %r instead",
+             dl.id, dl.release_title, taken[0].title)
 
 
 async def grab(session, config: RuntimeConfig, candidate: Candidate, *,

@@ -444,6 +444,29 @@ def test_nothing_is_grabbed_once_every_release_has_been_tried(releases):
 
     assert replace(failed) == []
     assert releases.grabbed == []
+    assert run(_movie(film)).search_outcome == "all 1 releases have already failed"
+
+
+def test_a_failed_download_that_takes_the_next_release_says_so_on_the_film(releases):
+    film = run(_film())
+    failed = run(_download(film, release_title="Film.A", release_guid="guid-Film.A", state="failed"))
+    releases.offered.extend([release("Film.A"), release("Film.B")])
+
+    replace(failed)
+    assert run(_movie(film)).search_outcome == "grabbed Film.B"
+
+
+def test_releases_that_were_all_refused_are_not_reported_as_none_found(monkeypatch):
+    async def offered(config, query, category):
+        return [Candidate(channel="qbittorrent", title=t, size=1, protocol="torrent", guid=t)
+                for t in ("Other.Show.S01E01.1080p", "Third.Show.S01E01.1080p")]
+
+    monkeypatch.setattr(search.prowlarr, "search", offered)
+    series = SimpleNamespace(title="Daisy Jones & the Six")
+    episode = SimpleNamespace(number=1, season=SimpleNamespace(number=1, series=series))
+    found = run(search.search_candidates(RuntimeConfig({}), episode=episode))
+    assert search.outcome(found, None) == "2 releases offered, none usable: 2 of something else"
+    assert search.outcome(search.Found(), None) == "no release found"
 
 
 
@@ -1140,3 +1163,11 @@ def test_the_query_spells_an_ampersand_out(monkeypatch):
     episode = SimpleNamespace(number=3, season=SimpleNamespace(number=1, series=series))
     run(search.search_candidates(RuntimeConfig({}), episode=episode))
     assert asked == ["Daisy Jones and the Six S01E03"]
+
+
+def test_a_release_without_the_accent_is_of_the_accented_film():
+    movie = SimpleNamespace(title="TÁR", year=2022)
+    c = Candidate(channel="sabnzbd", title="TAR.2022.1080p.WEB-DL.DDP5.1.H.264", size=1,
+                  protocol="usenet", guid="tar")
+    score.score_candidate(RuntimeConfig({}), c, profile="1080p", runtime_s=None)
+    assert search._release_is_of(c, movie=movie)

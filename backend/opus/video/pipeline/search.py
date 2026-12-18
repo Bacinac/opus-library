@@ -7,6 +7,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from opus.video import titles
 from opus.video.channels import prowlarr
 from opus import acquire
 from opus.acquire import AcquireError
@@ -34,6 +35,31 @@ INSPECT_LIMIT = 40
 # a post missing more of its articles than this cannot be repaired: par2 sets
 # carry a tenth of a post at the most
 DEAD_POST_SHARE = 0.25
+
+
+class Found(list):
+    """The releases a search left standing, and what became of the rest: how
+    many the indexers offered, how many were of something else, and how many
+    were left out as fakes or dead posts. An item that never arrives is told
+    apart by these: nothing indexed is not the same as everything refused."""
+
+    def __init__(self, kept=(), *, offered: int = 0, unrelated: int = 0, left_out: int = 0):
+        super().__init__(kept)
+        self.offered, self.unrelated, self.left_out = offered, unrelated, left_out
+
+
+def outcome(found: list[Candidate], taken) -> str:
+    """What one look for a wanted item came to, kept on the item."""
+    if taken is not None:
+        return f"grabbed {taken[0].title}"
+    if found:
+        return f"all {len(found)} releases have already failed"
+    offered = getattr(found, "offered", 0)
+    if not offered:
+        return "no release found"
+    why = [f"{n} {what}" for n, what in ((found.unrelated, "of something else"),
+                                         (found.left_out, "dead or fake")) if n]
+    return f"{offered} releases offered, none usable: {', '.join(why)}"
 
 
 def _payload(files: list[dict]) -> tuple[int, str]:
@@ -105,7 +131,7 @@ async def _dead_posts(guids: list[str]) -> set[str]:
 
 async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], *,
                             profile: str, runtime_s: float | None,
-                            depth: int = INSPECT_DEPTH) -> list[Candidate]:
+                            depth: int = INSPECT_DEPTH) -> Found:
     """Ask the best few what they actually hold, then score them on the answer;
     a release whose files give it away as a fake leaves the list, and so does a
     usenet post whose articles the provider no longer has.
@@ -127,7 +153,7 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
         try:
             declared = await acquire.inspect(config, c.ref["grab_ref"])
         except AcquireError as exc:
-            log.debug("inspect failed for %s: %s", c.title, exc)
+            log.warning("inspect failed for %s: %s", c.title, exc)
             answered += 1
             continue
         files = declared.get("files") or []
@@ -147,20 +173,13 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
                     "; ".join(f"{c.title} ({reason})" for c, reason in fakes))
         await _bury_fakes(fakes)
         candidates = [c for c in candidates if all(c is not f for f, _ in fakes)]
-    return score.ranked(config, candidates)
-
-
-def _spoken(title: str) -> str:
-    """Indexers answer `Daisy Jones & the Six` with torrents alone; usenet
-    posts spell the ampersand out."""
-    return " ".join(title.replace("&", " and ").split())
+    return Found(score.ranked(config, candidates), left_out=len(fakes))
 
 
 def _norm_name(value: str) -> str:
     """A release drops the ampersand as often as it spells it out
     (`Daisy.Jones.The.Six`), so the "and" goes on both sides."""
-    words = re.findall(r"[^\W_]+", _spoken(value or "").lower())
-    return "".join(w for w in words if w != "and")
+    return "".join(w for w in titles.words(value) if w != "and")
 
 
 def _numbers(parsed, key: str) -> list[int]:
@@ -225,14 +244,14 @@ async def _expected_runtime(session, *, movie: Movie | None = None,
 
 async def search_candidates(config: RuntimeConfig, *, movie: Movie | None = None,
                             episode: Episode | None = None,
-                            session=None) -> list[Candidate]:
+                            session=None) -> Found:
     if movie is not None:
-        query = f"{_spoken(movie.title)} {movie.year}" if movie.year else _spoken(movie.title)
+        query = f"{titles.spoken(movie.title)} {movie.year}" if movie.year else titles.spoken(movie.title)
         category = prowlarr.CATEGORY_MOVIES
         profile = config.get("movie_quality_profile")
     else:
         series = episode.season.series
-        query = f"{_spoken(series.title)} S{episode.season.number:02d}E{episode.number:02d}"
+        query = f"{titles.spoken(series.title)} S{episode.season.number:02d}E{episode.number:02d}"
         category = prowlarr.CATEGORY_TV
         profile = config.get("tv_quality_profile")
     runtime_s = None
@@ -245,5 +264,7 @@ async def search_candidates(config: RuntimeConfig, *, movie: Movie | None = None
     if len(kept) != len(candidates):
         log.info("search %r: %d of %d releases are of something else",
                  query, len(candidates) - len(kept), len(candidates))
-    return await refine_candidates(config, score.ranked(config, kept),
-                                   profile=profile, runtime_s=runtime_s)
+    found = await refine_candidates(config, score.ranked(config, kept),
+                                    profile=profile, runtime_s=runtime_s)
+    found.offered, found.unrelated = len(candidates), len(candidates) - len(kept)
+    return found

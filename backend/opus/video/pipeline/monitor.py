@@ -111,9 +111,9 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                         await grab.rejected_posts(session, episode_id=e.id), episode=e)
                 except AcquireError as exc:
                     log.warning("monitor: episode %s grab failed: %s", e.id, exc)
-                    await _searched(session, e, f"search failed: {exc}")
+                    await items.searched(session, e, f"search failed: {exc}")
                     continue
-                await _searched(session, e, _outcome(name, candidates, taken))
+                await items.searched(session, e, _said(name, candidates, taken))
 
     # released monitored movies with no file: search keeps returning nothing
     # until a release exists, then it grabs
@@ -133,32 +133,23 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                 await grab.rejected_posts(session, movie_id=movie.id), movie=movie)
         except AcquireError as exc:
             log.warning("monitor: movie %s grab failed: %s", movie.id, exc)
-            await _searched(session, movie, f"search failed: {exc}")
+            await items.searched(session, movie, f"search failed: {exc}")
             continue
-        await _searched(session, movie, _outcome(f"movie {movie.title}", candidates, taken))
+        await items.searched(session, movie, _said(f"movie {movie.title}", candidates, taken))
 
 
-def _outcome(name: str, candidates, taken) -> str:
-    """What one look for a wanted item came to, said once in the log and kept
-    on the item, so one that never arrives shows why."""
-    if taken is not None:
-        log.info("monitor: grabbed %s — %s", name, taken[0].title)
-        return f"grabbed {taken[0].title}"
-    if candidates:
-        log.warning("monitor: every release for %s has already failed", name)
-        return f"all {len(candidates)} releases have already failed"
-    log.info("monitor: no release found for %s", name)
-    return "no release found"
-
-
-async def _searched(session, item: Movie | Episode, outcome: str) -> None:
-    item.searched_at = datetime.datetime.now(datetime.UTC)
-    item.search_outcome = outcome
-    await session.commit()
+def _said(name: str, found, taken) -> str:
+    said = search.outcome(found, taken)
+    log.log(logging.INFO if taken is not None or not getattr(found, "offered", 0) else logging.WARNING,
+            "monitor: %s for %s", said, name)
+    return said
 
 
 def _shelf_takes(config: RuntimeConfig, kind: str) -> bool:
-    return destination.refused(naming.shelf(config, kind)) is None
+    if (refusal := destination.refused(naming.shelf(config, kind))) is None:
+        return True
+    log.warning("monitor: no %s is searched while its shelf refuses files: %s", kind, refusal)
+    return False
 
 
 async def _upgrade(session, config: RuntimeConfig, candidates, *,

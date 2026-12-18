@@ -1,10 +1,12 @@
 """The films and episodes the pipeline works for: which are wanted, and which
 are already on their way."""
 
+import datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from opus.models import VideoDownload, Episode, Season
+from opus.models import VideoDownload, Episode, Movie, Season
 
 
 async def episode_with_series(session, episode_id: int) -> Episode:
@@ -48,3 +50,11 @@ def wanted(episode: Episode) -> bool:
     The word an episode wears on screen is this same question, asked once here
     so that what is shown and what is chased cannot drift apart."""
     return episode.monitored and episode.season.monitored
+
+
+async def searched(session, item: Movie | Episode, outcome: str) -> None:
+    """Keep on the item what its last look came to, whoever looked: the monitor
+    pass, or a failed download reaching for the next release."""
+    item.searched_at = datetime.datetime.now(datetime.UTC)
+    item.search_outcome = outcome
+    await session.commit()
