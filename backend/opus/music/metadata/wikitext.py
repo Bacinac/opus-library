@@ -11,21 +11,76 @@ _TITLE_PARAM = re.compile(r"\s*title(\d+)\s*")
 _HEADING = re.compile(r"^(={2,6})\s*(.+?)\s*\1\s*$", re.MULTILINE)
 _TRACK_HEADING = re.compile(r"(?:track ?listing|popis pjesama|popis skladbi)\b", re.IGNORECASE)
 _WIKILINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")
-_LANG_TEMPLATE = re.compile(r"\{\{lang\|[^|{}]*\|([^{}]*?)\}\}", re.IGNORECASE)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _REF_TAG = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
 _TRAILING_DURATION = re.compile(r"\s*\(\d{1,2}:\d{2}\)\s*$")
 
 
+_INNER_TEMPLATE = re.compile(r"\{\{([^{}]*)\}\}")
+# `{{'-}}`, `{{-'}}`, `{{-"}}`, `{{'s}}`: an apostrophe or quote that sits
+# against a word or another quote, which the article writes as a template so it
+# renders apart
+_PUNCTUATION_TEMPLATE = re.compile(r"[\s'\"\-]+s?")
+# templates that only dress their text, and which of their arguments is the text
+_WRAPPERS_FIRST = {"nowrap", "nobr", "small", "smaller", "big", "nobold", "noitalic",
+                   "sic", "not a typo", "notatypo", "abbr", "tooltip", "em", "smallcaps"}
+_WRAPPERS_LAST = {"lang", "transl", "script"}
+_LISTS_JOINED = {"hlist", "flatlist"}
+# a medley's movements, listed beneath its name: the name is the title
+_LISTS_BELOW = {"plainlist", "unbulleted list", "ubl"}
+_BELOW = "\x00"
+
+
+def _template_text(match: re.Match) -> str:
+    """What a template leaves in a title once rendered. Anything not known to
+    carry the title's own words — a footnote, a reference label — leaves
+    nothing."""
+    body = match.group(1)
+    name, _, rest = body.partition("|")
+    key = name.strip().lower()
+    if _PUNCTUATION_TEMPLATE.fullmatch(name):
+        return re.sub(r"[\s\-]", "", name)
+    args = [a.strip() for a in rest.split("|")] if rest else []
+    positional = [a for a in args if not re.match(r"^[\w ]+=", a)]
+    if key in _WRAPPERS_FIRST:
+        return positional[0] if positional else ""
+    if key in _WRAPPERS_LAST:
+        return positional[-1] if positional else ""
+    if key in _LISTS_JOINED:
+        return " / ".join(p for p in positional if p)
+    if key in _LISTS_BELOW:
+        return _BELOW
+    return ""
+
+
+def _resolve_templates(text: str) -> str:
+    while True:
+        resolved = _INNER_TEMPLATE.sub(_template_text, text)
+        if resolved == text:
+            break
+        text = resolved
+    if _BELOW in text:
+        text = text.split(_BELOW, 1)[0]
+    head, opened, tail = text.partition("{{")
+    if opened:
+        # a template cut off before it closed
+        text = head + (re.sub(r"[\s\-]", "", tail) if _PUNCTUATION_TEMPLATE.fullmatch(tail) else "")
+    return text
+
+
 def _clean_wiki_title(raw: str) -> str:
     text = _HTML_COMMENT.sub("", raw)
     text = _REF_TAG.sub("", text)
-    text = _LANG_TEMPLATE.sub(r"\1", text)
     text = _WIKILINK.sub(r"\1", text)
     text = text.replace("'''", "").replace("''", "").strip()
     if len(text) >= 2 and text[0] in '"“' and text[-1] in '"”':
         text = text[1:-1].strip()
-    return text
+    text = _resolve_templates(text)
+    # the track listing puts the quotes round a title itself, so a medley is
+    # written `A" / "B` and a medley over a list of movements `A" {{Plainlist…`
+    text = re.sub(r'\s*["”]\s*/\s*["“]\s*', " / ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text.rstrip(' "”').strip() if text.count('"') % 2 else text
 
 
 def _split_template_params(body: str) -> list[str]:
