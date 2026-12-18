@@ -150,8 +150,17 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
     return score.ranked(config, candidates)
 
 
+def _spoken(title: str) -> str:
+    """Indexers answer `Daisy Jones & the Six` with torrents alone; usenet
+    posts spell the ampersand out."""
+    return " ".join(title.replace("&", " and ").split())
+
+
 def _norm_name(value: str) -> str:
-    return "".join(ch for ch in (value or "").lower() if ch.isalnum())
+    """A release drops the ampersand as often as it spells it out
+    (`Daisy.Jones.The.Six`), so the "and" goes on both sides."""
+    words = re.findall(r"[^\W_]+", _spoken(value or "").lower())
+    return "".join(w for w in words if w != "and")
 
 
 def _numbers(parsed, key: str) -> list[int]:
@@ -218,12 +227,12 @@ async def search_candidates(config: RuntimeConfig, *, movie: Movie | None = None
                             episode: Episode | None = None,
                             session=None) -> list[Candidate]:
     if movie is not None:
-        query = f"{movie.title} {movie.year}" if movie.year else movie.title
+        query = f"{_spoken(movie.title)} {movie.year}" if movie.year else _spoken(movie.title)
         category = prowlarr.CATEGORY_MOVIES
         profile = config.get("movie_quality_profile")
     else:
         series = episode.season.series
-        query = f"{series.title} S{episode.season.number:02d}E{episode.number:02d}"
+        query = f"{_spoken(series.title)} S{episode.season.number:02d}E{episode.number:02d}"
         category = prowlarr.CATEGORY_TV
         profile = config.get("tv_quality_profile")
     runtime_s = None

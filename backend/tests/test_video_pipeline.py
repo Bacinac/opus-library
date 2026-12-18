@@ -1113,3 +1113,30 @@ def test_a_pass_tmdb_cannot_answer_is_skipped_out_loud(clean, monkeypatch, caplo
     run(monitor._monitor_round())
 
     assert "monitor: pass skipped, TMDB does not answer: TMDB unreachable: timed out" in caplog.text
+
+
+@pytest.mark.parametrize("released", [
+    "Daisy.Jones.and.The.Six.S01E01.1080p.WEB.H264",
+    "Daisy Jones & the Six S01E01 1080p",
+    "Daisy.Jones.The.Six.S01E01.1080p.WEB.H264",
+])
+def test_an_ampersand_in_a_series_title_matches_however_a_release_spells_it(released):
+    series = SimpleNamespace(title="Daisy Jones & the Six")
+    episode = SimpleNamespace(number=1, season=SimpleNamespace(number=1, series=series))
+    c = Candidate(channel="sabnzbd", title=released, size=1, protocol="usenet", guid=released)
+    score.score_candidate(RuntimeConfig({}), c, profile="1080p", runtime_s=None)
+    assert search._release_is_of(c, episode=episode)
+
+
+def test_the_query_spells_an_ampersand_out(monkeypatch):
+    asked = []
+
+    async def prowlarr_search(config, query, category):
+        asked.append(query)
+        return []
+
+    monkeypatch.setattr(search.prowlarr, "search", prowlarr_search)
+    series = SimpleNamespace(title="Daisy Jones & the Six")
+    episode = SimpleNamespace(number=3, season=SimpleNamespace(number=1, series=series))
+    run(search.search_candidates(RuntimeConfig({}), episode=episode))
+    assert asked == ["Daisy Jones and the Six S01E03"]
