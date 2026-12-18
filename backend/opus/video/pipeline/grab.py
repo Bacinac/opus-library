@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from opus import destination
-from opus.acquire import AcquireError
+from opus.acquire import AcquireError, ReleaseUnreachable
 from opus.video.channels.base import Candidate, Channel
 from opus.video.channels.qbittorrent import QbittorrentChannel
 from opus.video.channels.sabnzbd import SabnzbdChannel
@@ -92,7 +92,9 @@ async def take(session, config: RuntimeConfig, candidates: list[Candidate], reje
     A channel that refuses is passed over for the rest of the list: the same
     release is usually indexed for usenet and torrent at once, and a refusal on
     one is no reason to wait a whole pass before asking the other. Nothing is
-    remembered — the next pass asks the refusing channel again.
+    remembered — the next pass asks the refusing channel again. A release whose
+    file could not be fetched is no refusal by its channel: only that release
+    is passed over, or one indexer's hiccup sends the whole item to torrent.
 
     A release taken while a sharper one was on offer leaves the item asking for
     that resolution: the monitor comes back for it once the first copy is in."""
@@ -102,6 +104,11 @@ async def take(session, config: RuntimeConfig, candidates: list[Candidate], reje
             continue
         try:
             dl = await grab(session, config, candidate, movie=movie, episode=episode)
+        except ReleaseUnreachable as exc:
+            log.warning("%s could not fetch %r, taking the next release: %s",
+                        candidate.channel, candidate.title, exc)
+            refused = exc
+            continue
         except AcquireError as exc:
             log.warning("%s refused %r: %s", candidate.channel, candidate.title, exc)
             barred.add(candidate.channel)

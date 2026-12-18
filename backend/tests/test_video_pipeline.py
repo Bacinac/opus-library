@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from conftest import library, run, signed_in
 from opus import acquire, db, destination, importing
-from opus.acquire import AcquireError, JobStatus
+from opus.acquire import AcquireError, JobStatus, ReleaseUnreachable
 from opus.models import (DeadPost, Episode, Movie, Season, Series, Setting, Subtitle, VideoDownload,
                          VideoFile)
 from opus.settings_store import RuntimeConfig, current_runtime
@@ -468,6 +468,28 @@ def test_a_channel_that_refuses_is_passed_over_for_the_next_one(releases, monkey
     rows = replace(failed)
     assert asked == ["Film.T1", "Film.U"]
     assert [(title, state) for title, state, _ in rows] == [("Film.U", "queued")]
+
+
+def test_a_release_that_cannot_be_fetched_keeps_its_channel_in_the_walk(releases, monkeypatch):
+    film = run(_film())
+    failed = run(_download(film, release_title="Film.old", release_guid="guid-Film.old",
+                           state="failed"))
+    asked = []
+
+    async def acquired(config, grab_ref, namespace):
+        asked.append(grab_ref["title"])
+        if grab_ref["title"] == "Film.U1":
+            raise ReleaseUnreachable("OPUS could not fetch the release: SSL: WRONG_VERSION_NUMBER")
+        return "job-u"
+
+    monkeypatch.setattr(acquire, "grab", acquired)
+    torrent = Candidate(channel="qbittorrent", title="Film.T", size=1, protocol="torrent",
+                        guid="guid-Film.T", ref={"grab_ref": {"title": "Film.T"}})
+    releases.offered.extend([release("Film.U1"), release("Film.U2"), torrent])
+
+    rows = replace(failed)
+    assert asked == ["Film.U1", "Film.U2"]
+    assert [(title, state) for title, state, _ in rows] == [("Film.U2", "queued")]
 
 
 def test_every_channel_refusing_is_said_not_swallowed(releases, monkeypatch):

@@ -74,8 +74,14 @@ class Transaction:
     def reserve(self, dest: Path) -> Path:
         dest = dest.absolute()
         dest.relative_to(self.root)
-        if str(dest) in self.entries:
-            raise ValueError(f"duplicate import destination: {dest}")
+        entry = self.entries.get(str(dest))
+        if entry is not None:
+            if entry["new"] is not None:
+                raise ValueError(f"duplicate import destination: {dest}")
+            # retired earlier in this transaction and now replaced instead: a
+            # new copy's subtitle is named exactly as the old copy's was
+            entry["new"] = str(Path(entry["old"]).parent / dest.name)
+            return Path(entry["new"])
         dest.parent.mkdir(parents=True, exist_ok=True)
         directory = self.root / STAGING / self.id / str(len(self.entries))
         directory.mkdir(parents=True)

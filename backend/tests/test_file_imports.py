@@ -133,3 +133,22 @@ def test_a_lost_commit_acknowledgement_does_not_restore_old_files(clean, tmp_pat
     run(scenario())
     assert source.read_bytes() == b"new"
     assert dest.read_bytes() == b"new"
+
+
+def test_a_file_retired_and_then_replaced_in_one_import_is_replaced(clean, tmp_path):
+    shelf = tmp_path / "shelf"
+    shelf.mkdir()
+    (shelf / "Film.en.srt").write_bytes(b"old")
+    (tmp_path / "new.en.srt").write_bytes(b"new")
+
+    async def scenario():
+        async with db.SessionLocal() as session:
+            files = importing.transaction(session, shelf)
+            files.retire(shelf / "Film.en.srt")
+            files.copy(tmp_path / "new.en.srt", shelf / "Film.en.srt")
+            with pytest.raises(ValueError, match="duplicate import destination"):
+                files.copy(tmp_path / "new.en.srt", shelf / "Film.en.srt")
+            await importing.commit(session)
+
+    run(scenario())
+    assert (shelf / "Film.en.srt").read_bytes() == b"new"

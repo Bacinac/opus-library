@@ -187,6 +187,20 @@ def test_search_reads_releases_and_refuses_an_engine_error(downloads):
     run(failed())
 
 
+def test_a_release_downloads_could_not_fetch_is_told_apart_from_a_refusal(downloads):
+    downloads.answers[("POST", "/api/grab")] = httpx.Response(
+        424, json={"detail": "sabnzbd: the NZB could not be read: WRONG_VERSION_NUMBER"})
+
+    async def scenario():
+        try:
+            with pytest.raises(acquire.ReleaseUnreachable, match="WRONG_VERSION_NUMBER"):
+                await acquire.grab(CONFIG, {"id": 5}, "movies")
+        finally:
+            await acquire.close()
+
+    run(scenario())
+
+
 def test_a_provided_grab_key_is_sent(downloads):
     downloads.answers[("POST", "/api/grab")] = httpx.Response(200, json={"job_id": "42"})
 

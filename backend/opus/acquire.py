@@ -41,6 +41,11 @@ class AcquireError(Exception):
     """Raised on any failure to acquire. Never swallowed — fail loud."""
 
 
+class ReleaseUnreachable(AcquireError):
+    """Downloads could not fetch the file this release points at. The release
+    failed, not the channel: the next release on the same channel still goes."""
+
+
 @dataclass
 class JobStatus:
     # 'unknown' means OPUS cannot account for the job at all — neither running
@@ -131,6 +136,8 @@ async def grab(config, grab_ref: dict, namespace: str, *, idempotency_key: str |
             except httpx.TransportError:
                 if attempt:
                     raise
+        if resp.status_code == 424:
+            raise ReleaseUnreachable(f"OPUS could not fetch the release: {_said(resp)}")
         if resp.is_error:
             raise AcquireError(f"OPUS refused the grab: {resp.status_code} {_said(resp)}")
         return resp.json()["job_id"]
