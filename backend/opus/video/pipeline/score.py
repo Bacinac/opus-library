@@ -194,7 +194,12 @@ def ranked(config: RuntimeConfig, candidates: list[Candidate]) -> list[Candidate
     and a torrent of the very post sitting on usenet was taken at a fraction of
     the speed. A sharper copy passed over this way is fetched afterwards (see
     `upgrade_target`). Below that, and for a flawed copy, the score alone
-    decides."""
+    decides.
+
+    Above all of it, a sound release expected to carry its subtitles inside
+    goes first: a 720p copy with an English track is worth more here than a
+    1080p capture whose subtitles have to be found elsewhere, and for most of
+    what television broadcast they are found nowhere."""
     first = {"usenet_first": "usenet", "torrent_first": "torrent"}.get(
         config.get("protocol_preference"))
     best = max((c.fit for c in candidates if not c.flawed), default=None)
@@ -203,13 +208,18 @@ def ranked(config: RuntimeConfig, candidates: list[Candidate]) -> list[Candidate
         return (c.protocol == first and not c.flawed
                 and (c.fit == best or not sharper(FAST_ENOUGH, resolution_of(c))))
 
-    return sorted(candidates, key=lambda c: (promoted(c), c.score), reverse=True)
+    return sorted(candidates, key=lambda c: (subtitled(c), promoted(c), c.score), reverse=True)
+
+
+def subtitled(c: Candidate) -> int:
+    return 0 if c.flawed else {True: 2, None: 1, False: 0}[c.subs]
 
 
 def upgrade_target(candidates: list[Candidate], taken: Candidate) -> str | None:
     """The resolution worth coming back for: that of the best sound release on
-    offer, when it holds more picture than the one taken."""
-    sound = [c for c in candidates if not c.flawed]
+    offer, when it holds more picture than the one taken and is as likely to
+    carry its subtitles."""
+    sound = [c for c in candidates if not c.flawed and subtitled(c) >= subtitled(taken)]
     if not sound:
         return None
     best = resolution_of(max(sound, key=lambda c: (c.fit, c.score)))

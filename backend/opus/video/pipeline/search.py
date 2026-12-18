@@ -16,7 +16,7 @@ from opus.video.channels.base import Candidate
 from opus.db import SessionLocal
 from opus.models import DeadPost, Episode, VideoFile, Movie, Season
 from opus.settings_store import RuntimeConfig
-from opus.video.pipeline import score
+from opus.video.pipeline import groups, score
 
 log = logging.getLogger("opus.video.pipeline")
 
@@ -272,8 +272,10 @@ async def search_candidates(config: RuntimeConfig, *, movie: Movie | None = None
     if session is not None:
         runtime_s = await _expected_runtime(session, movie=movie, episode=episode)
     candidates = await prowlarr.search(config, query, category)
+    known = await groups.record(session, ["en", *config.langs()]) if session is not None else {}
     for c in candidates:
         score.score_candidate(config, c, profile=profile, runtime_s=runtime_s)
+        c.subs = groups.expects(c, known)
     kept = [c for c in candidates if _release_is_of(c, movie=movie, episode=episode)]
     if len(kept) != len(candidates):
         log.info("search %r: %d of %d releases are of something else",

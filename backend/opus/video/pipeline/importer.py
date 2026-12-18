@@ -259,8 +259,8 @@ async def import_download(session, config: RuntimeConfig, dl: VideoDownload,
 async def _retire_replaced(session, media: VideoFile) -> None:
     """A download that lands on an item already on the shelf is its replacement:
     the monitor fetches what is held only for the sharper copy passed over for a
-    quicker one, so otherwise only somebody asking for a better copy brings one.
-    The old file goes once the new one is in place, sidecars and extracted
+    quicker one and a copy with subtitles inside for one that has none, so
+    otherwise only somebody asking for a better copy brings one. The old file goes once the new one is in place, sidecars and extracted
     subtitles with it — two copies of one episode are a shelf that answers with
     whichever it lists first."""
     column = VideoFile.episode_id if media.episode_id else VideoFile.movie_id
@@ -278,6 +278,12 @@ async def _retire_replaced(session, media: VideoFile) -> None:
             if path not in kept:
                 importing.transaction(session).retire(Path(path))
         log.info("replaced %s with %s", file.path, media.path)
+        # its download was still asking for subtitles, for a file that is gone
+        waiting = await session.execute(select(VideoDownload).where(
+            VideoDownload.state == "waiting_subtitles",
+            VideoDownload.job_ref["file_id"].as_integer() == file.id))
+        for dl in waiting.scalars():
+            dl.state, dl.detail = "imported", f"replaced by {media.release_title or media.path}"
         await session.delete(file)
     held = await session.get(Episode if media.episode_id else Movie, item)
     if held.upgrade_to and not score.sharper(held.upgrade_to, score.resolution(media.release_title)):

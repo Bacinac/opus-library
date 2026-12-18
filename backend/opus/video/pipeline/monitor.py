@@ -11,9 +11,10 @@ from opus.acquire import AcquireError
 from opus.config import settings
 from opus.db import SessionLocal
 from opus.video.metadata import tmdb
-from opus.models import VideoDownload, Episode, Movie, Season, Series
+from opus.models import VideoDownload, Episode, Movie, Season, Series, VideoFile
 from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.pipeline import grab, items, naming, search
+from opus.video.subtitles.policy import policy_met
 
 log = logging.getLogger("opus.video.pipeline")
 
@@ -67,6 +68,8 @@ async def _refresh_series_episodes(session, config: RuntimeConfig, series: Serie
 
 # Every series the pass has any business in: the ones being followed, and the
 # ones not followed that hold a season somebody asked for anyway.
+SUBTITLED_COPY_EVERY = datetime.timedelta(days=1)
+
 _FOLLOWED = or_(Series.monitored.is_(True),
                 Series.id.in_(select(Season.series_id).where(Season.monitored.is_(True))))
 
@@ -83,7 +86,8 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
 
     result = await session.execute(
         select(Series).where(_FOLLOWED).options(
-            selectinload(Series.seasons).selectinload(Season.episodes).selectinload(Episode.files)))
+            selectinload(Series.seasons).selectinload(Season.episodes)
+            .selectinload(Episode.files).selectinload(VideoFile.subtitles)))
     active_ep = await items.active_ids(session, VideoDownload.episode_id)
     for series in result.scalars() if _shelf_takes(config, "episode") else ():
         for season in series.seasons:
@@ -94,7 +98,10 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
             if not season.monitored:
                 continue
             for e in season.episodes:
-                if not items.wanted(e) or e.id in active_ep or (e.files and not e.upgrade_to):
+                if not items.wanted(e) or e.id in active_ep:
+                    continue
+                bare = bool(e.files) and _bare(config, series.subtitle_override, e)
+                if e.files and not e.upgrade_to and not bare:
                     continue
                 if not e.air_date or e.air_date > today:
                     continue
@@ -104,8 +111,11 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                     candidates = await search.search_candidates(
                         config, episode=await items.episode_with_series(session, e.id),
                         session=session)
-                    if e.files:
+                    if e.files and e.upgrade_to:
                         await _upgrade(session, config, candidates, episode=e)
+                        continue
+                    if e.files:
+                        await _subtitled_copy(session, config, candidates, episode=e)
                         continue
                     taken = await grab.take(
                         session, config, candidates,
@@ -120,16 +130,23 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
     # released monitored movies with no file: search keeps returning nothing
     # until a release exists, then it grabs
     result = await session.execute(
-        select(Movie).where(Movie.monitored.is_(True)).options(selectinload(Movie.files)))
+        select(Movie).where(Movie.monitored.is_(True)).options(
+            selectinload(Movie.files).selectinload(VideoFile.subtitles)))
     active_m = await items.active_ids(session, VideoDownload.movie_id)
     for movie in result.scalars() if _shelf_takes(config, "movie") else ():
-        if movie.id in active_m or (movie.files and not movie.upgrade_to):
+        if movie.id in active_m:
+            continue
+        bare = bool(movie.files) and _bare(config, movie.subtitle_override, movie)
+        if movie.files and not movie.upgrade_to and not bare:
             continue
         search.tally["searched"] += 1
         try:
             candidates = await search.search_candidates(config, movie=movie, session=session)
-            if movie.files:
+            if movie.files and movie.upgrade_to:
                 await _upgrade(session, config, candidates, movie=movie)
+                continue
+            if movie.files:
+                await _subtitled_copy(session, config, candidates, movie=movie)
                 continue
             taken = await grab.take(
                 session, config, candidates,
@@ -174,6 +191,34 @@ async def _upgrade(session, config: RuntimeConfig, candidates, *,
              item.upgrade_to, kind, item.id)
     item.upgrade_to = None
     await session.commit()
+
+
+def _bare(config: RuntimeConfig, override: str, item: Movie | Episode) -> bool:
+    """Its files lack the subtitles the install asks for, after the import and
+    the half-hourly retry have asked OpenSubtitles, and it was last looked for
+    a day ago or more: a release with them inside is searched once a day."""
+    if item.searched_at and item.searched_at > datetime.datetime.now(datetime.UTC) - SUBTITLED_COPY_EVERY:
+        return False
+    accept_auto = config.bool("accept_auto_subs")
+    langs = {sub.lang for f in item.files for sub in f.subtitles
+             if accept_auto or not sub.auto_generated}
+    return not policy_met(config, override, langs)
+
+
+async def _subtitled_copy(session, config: RuntimeConfig, candidates, *,
+                          movie: Movie | None = None, episode: Episode | None = None) -> None:
+    """Fetch a copy with subtitles inside for a file that has none and none
+    found to fit it. Only a release expected to carry them is taken, and the
+    file on the shelf stays until the new one is in."""
+    item = movie or episode
+    rejected = await grab.rejected_posts(
+        session, movie_id=movie.id if movie else None, episode_id=episode.id if episode else None)
+    taken = await grab.take(session, config, grab.with_subtitles(candidates), rejected,
+                            movie=movie, episode=episode)
+    said = (f"replacing a copy without subtitles with {taken[0].title}" if taken
+            else "no release on offer is expected to carry subtitles")
+    log.info("monitor: %s for %s %s", said, "movie" if movie else "episode", item.id)
+    await items.searched(session, item, said)
 
 
 async def monitor_loop():

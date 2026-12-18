@@ -77,9 +77,21 @@ async def held_posts(session, *, episode_id: int | None = None,
     return {guid or title for guid, title in result if guid or title}
 
 
+async def _on_shelf(session, *, episode_id: int | None = None,
+                    movie_id: int | None = None) -> bool:
+    column = VideoFile.episode_id if episode_id is not None else VideoFile.movie_id
+    item = episode_id if episode_id is not None else movie_id
+    return (await session.execute(select(VideoFile.id).where(column == item).limit(1))).first() is not None
+
+
 def toward(candidates: list[Candidate], target: str) -> list[Candidate]:
     """What an upgrade may take: nothing with less picture than it is for."""
     return [c for c in candidates if not score.sharper(target, score.resolution_of(c))]
+
+
+def with_subtitles(candidates: list[Candidate]) -> list[Candidate]:
+    """What may replace a file that lacks subtitles: a release expected to carry them."""
+    return [c for c in candidates if c.subs]
 
 
 def is_taken(candidate: Candidate, rejected: set[str]) -> bool:
@@ -183,8 +195,11 @@ async def try_next_release(session, config: RuntimeConfig, dl: VideoDownload) ->
             candidates = await search.search_candidates(config, movie=movie, session=session)
             rejected = await rejected_posts(session, movie_id=dl.movie_id)
         upgrade_to = (movie or episode).upgrade_to
-        if upgrade_to and await held_posts(session, **item):
-            candidates = toward(candidates, upgrade_to)
+        if await _on_shelf(session, **item):
+            # what replaces a file on the shelf is either sharper or has the
+            # subtitles it lacks; the failed download was one of the two
+            candidates = (toward(candidates, upgrade_to) if upgrade_to
+                          else with_subtitles(candidates))
         taken = await take(session, config, candidates, rejected, movie=movie, episode=episode)
     except AcquireError as exc:
         log.warning("could not replace failed download %s: %s", dl.id, exc)

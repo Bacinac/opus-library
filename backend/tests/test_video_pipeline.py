@@ -18,7 +18,7 @@ from opus.models import (DeadPost, Episode, Movie, Season, Series, Setting, Subt
                          VideoFile)
 from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.metadata import tmdb
-from opus.video.pipeline import download, grab, importer, monitor, score, search
+from opus.video.pipeline import download, grab, groups, importer, monitor, score, search
 from opus.video.channels.base import Candidate
 from opus.video.subtitles import fetcher
 
@@ -1269,3 +1269,94 @@ def test_a_wanted_title_with_nothing_coming_is_listed_as_stuck_with_its_last_out
     assert listed.status_code == 200
     assert [(r["wanted"], r["outcome"]) for r in listed.json()] == [
         ("Stuck (2020)", "3 releases offered, none usable: 3 of something else")]
+
+
+def _subbed_offer(*titles: str) -> list[Candidate]:
+    config = RuntimeConfig({"protocol_preference": "usenet_first"})
+    out = []
+    for title in titles:
+        c = release(title)
+        score.score_candidate(config, c, profile="1080p")
+        c.subs = groups.expects(c, {"cbfm": False, "ntb": True})
+        out.append(c)
+    return score.ranked(config, out)
+
+
+def test_a_group_is_judged_by_the_subtitles_inside_the_files_it_made(clean):
+    async def go():
+        async with db.SessionLocal() as session:
+            for n, (title, inside) in enumerate([
+                    ("Show.S01E01.1080p.HDTV.H264-CBFM", None),
+                    ("Show.S01E02.1080p.HDTV.H264-CBFM", "fr"),
+                    ("Show.S01E03.1080p.WEB.H264-NTb", "en"),
+                    ("Show.S01E04.720p.WEB.H264-Mixed", "en"),
+                    ("Show.S01E05.720p.WEB.H264-Mixed", None)]):
+                f = VideoFile(path=f"/tv/{n}.mkv", release_title=title)
+                session.add(f)
+                await session.flush()
+                if inside:
+                    session.add(Subtitle(file_id=f.id, lang=inside, source="embedded", format="srt"))
+            session.add(VideoFile(path="/tv/found.mkv"))
+            await session.commit()
+            return await groups.record(session, ["en", "hr"])
+
+    assert run(go()) == {"cbfm": False, "ntb": True}
+
+
+def test_a_release_unknown_to_the_record_is_judged_by_its_source():
+    offer = _subbed_offer("Show.S01E01.1080p.HDTV.H264-NEW",
+                                       "Show.S01E01.720p.WEB.H264-NEW",
+                                       "Show.S01E01.1080p.H264-NEW")
+    by_title = {c.title: c.subs for c in offer}
+    assert by_title == {"Show.S01E01.1080p.HDTV.H264-NEW": False,
+                        "Show.S01E01.720p.WEB.H264-NEW": True,
+                        "Show.S01E01.1080p.H264-NEW": None}
+
+
+def test_a_copy_expected_to_carry_subtitles_goes_before_a_sharper_one_without():
+    first = _subbed_offer("Show.S01E01.2160p.HDTV.H265-CBFM", "Show.S01E01.720p.WEB.H264-NTb")[0]
+    assert first.title == "Show.S01E01.720p.WEB.H264-NTb"
+
+
+def test_no_upgrade_is_remembered_toward_a_copy_without_subtitles():
+    offer = _subbed_offer("Show.S01E01.2160p.HDTV.H265-CBFM", "Show.S01E01.720p.WEB.H264-NTb")
+    assert score.upgrade_target(offer, offer[0]) is None
+
+
+def test_a_film_held_without_subtitles_is_fetched_again_with_them_once_a_day(releases):
+    releases.offered.extend(_subbed_offer("Film.2020.1080p.HDTV.H264-CBFM",
+                                          "Film.2020.720p.WEB.H264-NTb"))
+    film = run(_monitored_film(held="Film.2020.1080p.HDTV.H264-CBFM"))
+
+    _pass_over(film)
+    _pass_over(film)
+
+    assert [ref["title"] for ref, _ in releases.grabbed] == ["Film.2020.720p.WEB.H264-NTb"]
+    movie = run(_movie(film))
+    assert movie.search_outcome.startswith("replacing a copy without subtitles")
+
+
+def test_with_no_copy_expected_to_carry_subtitles_the_film_keeps_what_it_holds(releases):
+    releases.offered.extend(_subbed_offer("Film.2020.1080p.HDTV.H264-CBFM"))
+    film = run(_monitored_film(held="Film.2020.720p.HDTV.H264-CBFM"))
+
+    _pass_over(film)
+
+    assert releases.grabbed == []
+    assert run(_movie(film)).search_outcome == "no release on offer is expected to carry subtitles"
+
+
+def test_a_film_whose_file_carries_its_subtitles_is_not_searched(releases):
+    releases.offered.extend(_subbed_offer("Film.2020.720p.WEB.H264-NTb"))
+    film = run(_monitored_film(held="Film.2020.1080p.HDTV.H264-CBFM"))
+
+    async def subtitle():
+        async with db.SessionLocal() as session:
+            f = (await session.execute(select(VideoFile).where(VideoFile.movie_id == film))).scalar_one()
+            session.add(Subtitle(file_id=f.id, lang="hr", source="opensubtitles", format="srt"))
+            await session.commit()
+
+    run(subtitle())
+    _pass_over(film)
+
+    assert releases.grabbed == []

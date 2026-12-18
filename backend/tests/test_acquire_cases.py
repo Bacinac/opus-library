@@ -13,7 +13,7 @@ from conftest import run
 from opus import acquire
 from opus.acquire import AcquireError
 from opus.settings_store import RuntimeConfig
-from opus.video.pipeline import search
+from opus.video.pipeline import groups, search
 
 CASES = sorted((Path(__file__).parent / "acquire_cases").glob("*.json"))
 
@@ -54,6 +54,11 @@ def test_a_recorded_search_still_takes_the_release_it_should(path, monkeypatch):
         return case["runtime_s"]
 
     monkeypatch.setattr(search, "_expected_runtime", runtime)
+
+    async def record(session, langs):
+        return case.get("groups", {})
+
+    monkeypatch.setattr(groups, "record", record)
     found = run(search.search_candidates(RuntimeConfig(case["config"]), episode=episode,
                                          session=object()))
     assert found, search.outcome(found, None)

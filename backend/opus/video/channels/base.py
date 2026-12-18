@@ -23,6 +23,9 @@ class Candidate:
     # what the engine already knew about the release
     age_days: float | None = None
     subs_hint: bool | None = None
+    # whether a subtitle is expected inside: the group's files on the shelf,
+    # else its source (see pipeline/groups.py); None is not known
+    subs: bool | None = None
     # what the release DECLARES it holds, once it has been inspected: the bytes
     # that are actually picture, and whether a file list was legible at all. The
     # advertised size is not the picture — a usenet release carries par2 recovery
