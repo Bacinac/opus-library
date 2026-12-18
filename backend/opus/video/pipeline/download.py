@@ -98,7 +98,7 @@ async def _run_import(session, config: RuntimeConfig, dl: VideoDownload) -> None
     await grab.bury(session, dl)
     await session.commit()
     await _drop_landing(config, download_id, channel, job_ref)
-    await grab.try_next_release(session, config, dl)
+    grab.replace_soon(download_id)
 
 
 def _refusal_of(exc: Exception, config: RuntimeConfig, shelf: Path,
@@ -209,7 +209,7 @@ async def poll_downloads_loop():
                         await session.commit()
                         if not (stalled or fake):
                             await _drop_landing(config, dl.id, dl.channel, dl.job_ref)
-                        await grab.try_next_release(session, config, dl)
+                        grab.replace_soon(dl.id)
                     elif status.state == "complete":
                         # the folder goes on the row before the import starts:
                         # it is the only way back to the files afterwards, and

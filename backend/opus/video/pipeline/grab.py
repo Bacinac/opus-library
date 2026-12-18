@@ -1,6 +1,7 @@
 """Starting a download, and taking the next release down the list when one
 fails."""
 
+import asyncio
 import logging
 
 from sqlalchemy import select
@@ -8,12 +9,13 @@ from sqlalchemy.dialects.postgresql import insert
 
 from opus import destination
 from opus.acquire import AcquireError, ReleaseUnreachable
+from opus.db import SessionLocal
 from opus.video.channels.base import Candidate, Channel
 from opus.video.channels.qbittorrent import QbittorrentChannel
 from opus.video.channels.sabnzbd import SabnzbdChannel
 from opus.video.channels.ytdlp import YtdlpChannel
 from opus.models import DeadPost, VideoDownload, Episode, VideoFile, Movie, WebVideo
-from opus.settings_store import RuntimeConfig
+from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.pipeline import items, naming, score, search
 
 log = logging.getLogger("opus.video.pipeline")
@@ -122,6 +124,31 @@ async def take(session, config: RuntimeConfig, candidates: list[Candidate], reje
     if refused is not None:
         raise refused
     return None
+
+
+_replacing: set[asyncio.Task] = set()
+_one_replacement = asyncio.Lock()
+
+
+def replace_soon(download_id: int) -> None:
+    """Reach for the next release beside the download poll, not inside it. A
+    search that meets a title taken down across the backbone asks the provider
+    about every dead re-post, minutes of work during which no other download
+    was watched or imported. One replacement at a time: a second failure for
+    the same item then finds the first one's grab already on its way."""
+    task = asyncio.create_task(_replace(download_id))
+    _replacing.add(task)
+    task.add_done_callback(_replacing.discard)
+
+
+async def _replace(download_id: int) -> None:
+    async with _one_replacement:
+        try:
+            async with SessionLocal() as session:
+                dl = await session.get(VideoDownload, download_id)
+                await try_next_release(session, await current_runtime(), dl)
+        except Exception:
+            log.exception("could not replace failed download %s", download_id)
 
 
 async def try_next_release(session, config: RuntimeConfig, dl: VideoDownload) -> None:

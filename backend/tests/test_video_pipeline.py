@@ -93,12 +93,12 @@ def poll(clean, monkeypatch, caplog):
     async def drop(config, job_ref):
         dropped.append(job_ref)
 
-    async def try_next_release(session, config, dl):
-        replaced.append(dl.id)
+    def replace_soon(download_id):
+        replaced.append(download_id)
 
     monkeypatch.setattr(acquire, "job_status", job_status)
     monkeypatch.setattr(acquire, "drop", drop)
-    monkeypatch.setattr(grab, "try_next_release", try_next_release)
+    monkeypatch.setattr(grab, "replace_soon", replace_soon)
 
     def once():
         with pytest.raises(Stop):
@@ -601,12 +601,12 @@ def test_a_rejected_video_replacement_preserves_old_bytes_and_catalogue(clean, t
     async def intact(path):
         return failure != "tail"
 
-    async def next_release(*args):
+    def next_release(*args):
         pass
 
     monkeypatch.setattr(importer, "probe_file", probe)
     monkeypatch.setattr(importer, "tail_ok", intact)
-    monkeypatch.setattr(grab, "try_next_release", next_release)
+    monkeypatch.setattr(grab, "replace_soon", next_release)
     original = AsyncSession.commit
 
     async def commit(session):
@@ -1171,3 +1171,24 @@ def test_a_release_without_the_accent_is_of_the_accented_film():
                   protocol="usenet", guid="tar")
     score.score_candidate(RuntimeConfig({}), c, profile="1080p", runtime_s=None)
     assert search._release_is_of(c, movie=movie)
+
+
+def test_a_failed_download_is_replaced_beside_the_poll_one_at_a_time(clean, monkeypatch):
+    running, most = [], []
+
+    async def try_next_release(session, config, dl):
+        running.append(dl)
+        most.append(len(running))
+        await asyncio.sleep(0.01)
+        running.pop()
+
+    monkeypatch.setattr(grab, "try_next_release", try_next_release)
+    monkeypatch.setattr(grab, "_one_replacement", asyncio.Lock())
+
+    async def scenario():
+        grab.replace_soon(1)
+        grab.replace_soon(2)
+        await asyncio.gather(*grab._replacing)
+
+    run(scenario())
+    assert most == [1, 1]
