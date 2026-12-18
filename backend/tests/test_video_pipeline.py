@@ -1210,3 +1210,26 @@ def test_a_release_is_of_a_series_only_when_one_name_begins_the_other(released, 
     c = Candidate(channel="sabnzbd", title=released, size=1, protocol="usenet", guid=released)
     score.score_candidate(RuntimeConfig({}), c, profile="1080p", runtime_s=None)
     assert search._release_is_of(c, episode=episode) is of
+
+
+def test_a_wanted_title_with_nothing_coming_is_listed_as_stuck_with_its_last_outcome(clean):
+    async def scenario():
+        async with db.SessionLocal() as session:
+            stuck = Movie(tmdb_id=1, title="Stuck", year=2020, monitored=True,
+                          search_outcome="3 releases offered, none usable: 3 of something else")
+            coming = Movie(tmdb_id=2, title="Coming", year=2021, monitored=True)
+            held = Movie(tmdb_id=3, title="Held", year=2022, monitored=True)
+            unwanted = Movie(tmdb_id=4, title="Unwanted", year=2023, monitored=False)
+            session.add_all([stuck, coming, held, unwanted])
+            await session.flush()
+            session.add(VideoFile(path="/movies/Held.mkv", movie_id=held.id))
+            await session.commit()
+            coming_id = coming.id
+        await _download(coming_id, state="downloading")
+        async with library(await signed_in("filip")) as client:
+            return await client.get("/api/downloads/stuck")
+
+    listed = run(scenario())
+    assert listed.status_code == 200
+    assert [(r["wanted"], r["outcome"]) for r in listed.json()] == [
+        ("Stuck (2020)", "3 releases offered, none usable: 3 of something else")]

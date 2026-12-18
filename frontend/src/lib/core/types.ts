@@ -22,6 +22,17 @@ export type QueueRow = {
 	created_at: string;
 };
 
+/** Something wanted that is not arriving: nothing on its way, nothing on the
+ * shelf, and what its last search came to. */
+export type StuckRow = {
+	domain: 'music' | 'video';
+	type: MediaType;
+	id: number;
+	wanted: string;
+	outcome: string;
+	searched_at: string | null;
+};
+
 /** An account with another service an installation added, linked through that
  * service's own approval page. */
 export type Link = {

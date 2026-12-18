@@ -13,6 +13,7 @@
 	import { t, type MessageKey } from '#lib/i18n/index.js';
 	import {
 		ArmedButton,
+		Heading,
 		PageActions,
 		Progress,
 		Tag,
@@ -22,9 +23,10 @@
 		toasts
 	} from '#lib/kit/index.js';
 	import type { Kind } from '#lib/opus/index.js';
-	import type { MediaType, QueueRow } from '#lib/core/types.js';
+	import type { MediaType, QueueRow, StuckRow } from '#lib/core/types.js';
 
 	let rows = $state<QueueRow[]>([]);
+	let stuck = $state<StuckRow[]>([]);
 	let loaded = $state(false);
 	let busy = $state<string | null>(null);
 	let clearing = $state(false);
@@ -48,9 +50,13 @@
 	);
 
 	async function load() {
-		const got = await request<QueueRow[]>('/api/downloads');
-		if (!got) return;
+		const [got, still] = await Promise.all([
+			request<QueueRow[]>('/api/downloads'),
+			request<StuckRow[]>('/api/downloads/stuck')
+		]);
+		if (!got || !still) return;
 		rows = got;
+		stuck = still;
 		loaded = true;
 	}
 
@@ -99,11 +105,38 @@
 	</PageActions>
 {/if}
 
+{#if stuck.length > 0}
+	<section>
+		<Heading label={t('downloads.stuck')} count={stuck.length} />
+		<table>
+			<thead>
+				<tr>
+					<th>{t('downloads.wanted')}</th>
+					<th class="time">{t('downloads.time')}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each stuck as r (`${r.domain}-${r.type}-${r.id}`)}
+					<tr>
+						<td class="what">
+							<Tag tone="quiet" kind={KIND[r.type]}>{t(`type.${r.type}`)}</Tag>
+							{r.wanted}
+							<span class="release muted">{r.outcome}</span>
+						</td>
+						<td class="time">{r.searched_at ? formatDateTime(r.searched_at) : ''}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</section>
+{/if}
+
 {#if loaded && rows.length === 0}
 	<p class="muted">{t('downloads.empty')}</p>
 {/if}
 
 {#if rows.length > 0}
+	{#if stuck.length > 0}<Heading label={t('downloads.queue')} count={rows.length} />{/if}
 	<table>
 		<thead>
 			<tr>
@@ -165,6 +198,9 @@
 {/if}
 
 <style>
+	section {
+		margin-bottom: 2rem;
+	}
 	/* a release name is one unbroken token of dots: only "anywhere" lets it
 	   shrink the column, break-word still sizes the table to its full length */
 	.what {
