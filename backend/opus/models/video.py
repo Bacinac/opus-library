@@ -179,6 +179,8 @@ class VideoFile(Base):
     # empty for a file the library found rather than fetched
     release_guid: Mapped[str] = mapped_column(String, default="", server_default="")
     release_title: Mapped[str] = mapped_column(String, default="", server_default="")
+    # OpenSubtitles file ids downloaded for this file whose timings fitted another cut
+    subtitles_refused: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     movie_id: Mapped[int | None] = mapped_column(ForeignKey("movies.id", ondelete="SET NULL"), index=True)
     episode_id: Mapped[int | None] = mapped_column(ForeignKey("episodes.id", ondelete="SET NULL"), index=True)
     web_video_id: Mapped[int | None] = mapped_column(ForeignKey("web_videos.id", ondelete="SET NULL"), index=True)

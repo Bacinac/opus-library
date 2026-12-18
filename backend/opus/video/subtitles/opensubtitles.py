@@ -184,7 +184,8 @@ def _search_params(langs: list[str], *, imdb_id: str | None, tmdb_id: int | None
 
 
 async def _first_fitting(client: httpx.AsyncClient, auth: dict, candidates: list[dict],
-                         video: Path, lang: str, duration_s: float | None) -> Path | None:
+                         video: Path, lang: str, duration_s: float | None,
+                         refused: list[int]) -> Path | None:
     target = video.with_name(f"{video.stem}.{lang}.srt")
     # written beside its video under a working name, so a candidate that
     # turns out to belong to another cut never exists as a sidecar the
@@ -203,6 +204,7 @@ async def _first_fitting(client: httpx.AsyncClient, auth: dict, candidates: list
                      "release (%s): %s", video.name, lang, release,
                      timing.describe(fit, duration_s))
             part.unlink()
+            refused.append(candidate["attributes"]["files"][0]["file_id"])
             continue
         os.replace(part, target)
         return target
@@ -215,9 +217,15 @@ async def fetch(config, *, video_path: str, langs: list[str],
                 duration_s: float | None = None,
                 imdb_id: str | None = None, tmdb_id: int | None = None,
                 parent_tmdb_id: int | None = None, season: int | None = None,
-                episode: int | None = None, query: str | None = None) -> list[dict]:
+                episode: int | None = None, query: str | None = None,
+                refused: frozenset[int] = frozenset()) -> tuple[list[dict], list[int]]:
     """Best-effort download of one subtitle per requested language, saved as
-    '<video>.<lang>.srt' sidecars. Returns [{path, lang}] for what landed.
+    '<video>.<lang>.srt' sidecars. Returns [{path, lang}] for what landed and
+    the provider's file ids that were downloaded and did not fit.
+
+    `refused` are file ids an earlier try already found to belong to another
+    cut: every download is paid from a small daily allowance, and a file
+    waiting for its subtitles is asked about again every half hour.
 
     A candidate is taken only if its timings reach the end of THIS file and no
     further — a search answers about the title, and half the copies of a title
@@ -248,17 +256,20 @@ async def fetch(config, *, video_path: str, langs: list[str],
                               follow_redirects=True, attempts=3, pause=2)
         if resp.status_code != 200:
             raise SubtitleProviderError(f"OpenSubtitles search failed: {resp.status_code} {resp.text[:200]}")
-        results = resp.json().get("data", [])
-        if not results:
-            return []
+        results = [r for r in resp.json().get("data", [])
+                   if not ((r.get("attributes") or {}).get("files") or [{}])[0].get("file_id") in refused]
+        wanted = {lang: _candidates(results, lang) for lang in langs}
+        if not any(wanted.values()):
+            return [], []
 
         token = await _login(client, config)
         auth = {"Authorization": f"Bearer {token}"}
 
-        for lang in langs:
-            candidates = _candidates(results, lang)
+        misfits: list[int] = []
+        for lang, candidates in wanted.items():
             if candidates:
-                landed = await _first_fitting(client, auth, candidates, video, lang, duration_s)
+                landed = await _first_fitting(client, auth, candidates, video, lang,
+                                              duration_s, misfits)
                 if landed is not None:
                     saved.append({"path": str(landed), "lang": lang})
-    return saved
+    return saved, misfits

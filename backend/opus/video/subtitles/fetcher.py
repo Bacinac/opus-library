@@ -51,14 +51,17 @@ async def acquire_missing(session, config, media: VideoFile, langs, *,
     if identity is None:
         return []
     try:
-        saved = await opensubtitles.fetch(
+        saved, misfits = await opensubtitles.fetch(
             config, video_path=media.path, langs=list(langs),
-            duration_s=media.duration_s, **identity)
+            duration_s=media.duration_s, refused=frozenset(media.subtitles_refused),
+            **identity)
     except opensubtitles.QuotaExhausted:
         raise
     except opensubtitles.SubtitleProviderError as exc:
         log.warning("subtitle acquisition failed for %s: %s", media.path, exc)
         return []
+    if misfits:
+        media.subtitles_refused = [*media.subtitles_refused, *misfits]
     for sub in saved:
         session.add(Subtitle(file_id=media.id, lang=sub["lang"],
                              source="opensubtitles", format="srt", path=sub["path"]))
