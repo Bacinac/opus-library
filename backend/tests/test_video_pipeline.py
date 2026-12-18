@@ -1360,3 +1360,8 @@ def test_a_film_whose_file_carries_its_subtitles_is_not_searched(releases):
     _pass_over(film)
 
     assert releases.grabbed == []
+
+
+def test_a_release_nothing_is_known_of_does_not_pass_a_sharper_one():
+    first = _subbed_offer("Show.S01E01.1080p.HDTV.H264-CBFM", "Show.S01E01.480p.x264-mSD")[0]
+    assert first.title == "Show.S01E01.1080p.HDTV.H264-CBFM"

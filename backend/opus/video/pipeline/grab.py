@@ -90,8 +90,8 @@ def toward(candidates: list[Candidate], target: str) -> list[Candidate]:
 
 
 def with_subtitles(candidates: list[Candidate]) -> list[Candidate]:
-    """What may replace a file that lacks subtitles: a release expected to carry them."""
-    return [c for c in candidates if c.subs]
+    """What may replace a file that lacks subtitles: a sound release expected to carry them."""
+    return [c for c in candidates if score.subtitled(c)]
 
 
 def is_taken(candidate: Candidate, rejected: set[str]) -> bool:

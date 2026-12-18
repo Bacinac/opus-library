@@ -211,8 +211,10 @@ def ranked(config: RuntimeConfig, candidates: list[Candidate]) -> list[Candidate
     return sorted(candidates, key=lambda c: (subtitled(c), promoted(c), c.score), reverse=True)
 
 
-def subtitled(c: Candidate) -> int:
-    return 0 if c.flawed else {True: 2, None: 1, False: 0}[c.subs]
+def subtitled(c: Candidate) -> bool:
+    """Only an expectation counts: a release nothing is known of is mostly a
+    re-encode of a capture, and a 480p one of those must not pass a 1080p."""
+    return bool(c.subs) and not c.flawed
 
 
 def upgrade_target(candidates: list[Candidate], taken: Candidate) -> str | None:
