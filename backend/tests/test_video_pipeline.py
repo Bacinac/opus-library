@@ -991,6 +991,34 @@ def test_fakes_leave_the_list_for_good_and_do_not_use_up_the_inspections(clean, 
     assert sorted(run(_dead_posts())) == ["fake-1", "fake-2"]
 
 
+def test_a_post_the_provider_no_longer_holds_is_buried_and_known_dead_posts_are_not_asked(
+        clean, monkeypatch):
+    absent = {"dead": 40, "patchy": 4, "whole": 0, "buried": 40}
+    asked = []
+
+    async def inspect(config, grab_ref):
+        guid = grab_ref["title"].rsplit(".", 1)[1]
+        asked.append(guid)
+        return {"available": True, "files": [{"name": "Show.S06E06.part01.rar", "size": 9}],
+                "articles_sampled": 40, "articles_absent": absent[guid]}
+
+    async def bury_first():
+        async with db.SessionLocal() as session:
+            session.add(DeadPost(guid="buried", release_title="Show.S06E06.buried", detail="x"))
+            await session.commit()
+
+    run(bury_first())
+    monkeypatch.setattr(acquire, "inspect", inspect)
+    offered = [release(f"Show.S06E06.{guid}", guid) for guid in ("buried", "dead", "patchy", "whole")]
+    kept = run(search.refine_candidates(RuntimeConfig({}), offered, profile="1080p",
+                                        runtime_s=None, depth=2))
+
+    assert asked == ["dead", "patchy", "whole"]
+    assert "dead" not in [c.guid for c in kept]
+    assert {"patchy", "whole"} <= {c.guid for c in kept}
+    assert sorted(run(_dead_posts())) == ["buried", "dead"]
+
+
 def test_a_magnet_whose_files_give_it_away_is_dropped_before_it_downloads(poll):
     film = run(_film())
     fake = run(_download(film, channel="qbittorrent", release_guid="g-fake",

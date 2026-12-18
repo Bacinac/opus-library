@@ -28,6 +28,12 @@ EXECUTABLE_SUFFIXES = (".exe", ".scr", ".bat", ".cmd", ".lnk", ".msi")
 # how many of the best-scoring releases are asked what they actually hold. Each
 # one is a request, and the answer only changes the order near the top
 INSPECT_DEPTH = 6
+# how many releases one search asks at most, the fakes and dead posts it passes
+# on the way included: each answer is an NZB fetched from the indexer
+INSPECT_LIMIT = 40
+# a post missing more of its articles than this cannot be repaired: par2 sets
+# carry a tenth of a post at the most
+DEAD_POST_SHARE = 0.25
 
 
 def _payload(files: list[dict]) -> tuple[int, str]:
@@ -80,21 +86,44 @@ async def _bury_fakes(fakes: list[tuple[Candidate, str]]) -> None:
         await session.commit()
 
 
+def _gone(declared: dict) -> str | None:
+    """Why a post can no longer be downloaded, by what the usenet provider said
+    of a sample of its articles, or None."""
+    sampled, absent = declared.get("articles_sampled") or 0, declared.get("articles_absent") or 0
+    if sampled and absent / sampled > DEAD_POST_SHARE:
+        return f"{absent} of {sampled} sampled articles gone from the usenet provider"
+    return None
+
+
+async def _dead_posts(guids: list[str]) -> set[str]:
+    """Posts already known dead are not asked again: a takedown does not undo itself."""
+    if not guids:
+        return set()
+    async with SessionLocal() as session:
+        return set(await session.scalars(select(DeadPost.guid).where(DeadPost.guid.in_(guids))))
+
+
 async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], *,
                             profile: str, runtime_s: float | None,
                             depth: int = INSPECT_DEPTH) -> list[Candidate]:
     """Ask the best few what they actually hold, then score them on the answer;
-    a release whose files give it away as a fake leaves the list.
+    a release whose files give it away as a fake leaves the list, and so does a
+    usenet post whose articles the provider no longer has.
 
     Only the best few: every answer is a request, and a release that the name
     already ranks fortieth is not going to win on its file list. A fake does
     not count among them, since it is fakes that float to the top on their
-    seeders."""
+    seeders, and neither does a dead post: a takedown leaves a dozen re-posts of
+    one title dead at the top of the list."""
     fakes: list[tuple[Candidate, str]] = []
-    answered = 0
+    answered = asked = 0
+    dead = await _dead_posts([c.guid for c in candidates if c.guid])
     for c in candidates:
-        if answered >= depth:
+        if answered >= depth or asked >= INSPECT_LIMIT:
             break
+        if c.guid in dead:
+            continue
+        asked += 1
         try:
             declared = await acquire.inspect(config, c.ref["grab_ref"])
         except AcquireError as exc:
@@ -105,13 +134,16 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
         if files and (reason := counterfeit(files, c.protocol)):
             fakes.append((c, reason))
             continue
+        if reason := _gone(declared):
+            fakes.append((c, reason))
+            continue
         answered += 1
         if not files:
             continue
         c.payload, c.declared = _payload(files)
         score.score_candidate(config, c, profile=profile, runtime_s=runtime_s)
     if fakes:
-        log.warning("%d fake releases left out: %s", len(fakes),
+        log.warning("%d releases left out: %s", len(fakes),
                     "; ".join(f"{c.title} ({reason})" for c, reason in fakes))
         await _bury_fakes(fakes)
         candidates = [c for c in candidates if all(c is not f for f, _ in fakes)]
