@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # artist's back catalogue is not new music merely because the catalogue
     # only mentioned it today.
     monitor_new_release_days: int = 90
+    # The secret address an alarm hears the acquisition chain at, in Uptime
+    # Kuma's push form (`?status=up|down&msg=`): told after every monitor pass,
+    # and silent for longer than two passes means the chain itself stopped.
+    alarm_url: str = ""
 
 
 settings = Settings()

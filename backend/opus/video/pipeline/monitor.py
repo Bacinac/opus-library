@@ -6,7 +6,7 @@ import logging
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
-from opus import destination, schedule
+from opus import alarm, destination, schedule
 from opus.acquire import AcquireError
 from opus.config import settings
 from opus.db import SessionLocal
@@ -99,6 +99,7 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                 if not e.air_date or e.air_date > today:
                     continue
                 name = f"{series.title} S{season.number:02d}E{e.number:02d}"
+                search.tally["searched"] += 1
                 try:
                     candidates = await search.search_candidates(
                         config, episode=await items.episode_with_series(session, e.id),
@@ -110,6 +111,7 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                         session, config, candidates,
                         await grab.rejected_posts(session, episode_id=e.id), episode=e)
                 except AcquireError as exc:
+                    search.tally["search_failed"] += 1
                     log.warning("monitor: episode %s grab failed: %s", e.id, exc)
                     await items.searched(session, e, f"search failed: {exc}")
                     continue
@@ -123,6 +125,7 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
     for movie in result.scalars() if _shelf_takes(config, "movie") else ():
         if movie.id in active_m or (movie.files and not movie.upgrade_to):
             continue
+        search.tally["searched"] += 1
         try:
             candidates = await search.search_candidates(config, movie=movie, session=session)
             if movie.files:
@@ -132,6 +135,7 @@ async def _monitor_pass(session, config: RuntimeConfig) -> None:
                 session, config, candidates,
                 await grab.rejected_posts(session, movie_id=movie.id), movie=movie)
         except AcquireError as exc:
+            search.tally["search_failed"] += 1
             log.warning("monitor: movie %s grab failed: %s", movie.id, exc)
             await items.searched(session, movie, f"search failed: {exc}")
             continue
@@ -178,10 +182,23 @@ async def monitor_loop():
 
 
 async def _monitor_round():
+    search.tally.clear()
     async with SessionLocal() as session:
         config = await current_runtime()
         ok, detail = await tmdb.health(config)
         if not ok:
             log.warning("monitor: pass skipped, TMDB does not answer: %s", detail)
+            await alarm.report([f"video monitor skipped: TMDB does not answer: {detail}"])
             return
         await _monitor_pass(session, config)
+    await alarm.report(_problems(search.tally))
+
+
+def _problems(tally) -> list[str]:
+    """What in one pass says the chain is broken rather than a title missing."""
+    problems = []
+    if tally["searched"] and tally["search_failed"] == tally["searched"]:
+        problems.append(f"every search failed ({tally['search_failed']})")
+    if tally["unchecked"] and not tally["checked"]:
+        problems.append(f"the usenet provider could not be asked about any post ({tally['unchecked']})")
+    return problems

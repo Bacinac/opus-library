@@ -5,13 +5,14 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from guessit import guessit
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from conftest import library, run, signed_in
-from opus import acquire, db, destination, importing
+from opus import acquire, alarm, db, destination, importing
 from opus.acquire import AcquireError, JobStatus, ReleaseUnreachable
 from opus.models import (DeadPost, Episode, Movie, Season, Series, Setting, Subtitle, VideoDownload,
                          VideoFile)
@@ -1132,11 +1133,46 @@ def test_a_pass_tmdb_cannot_answer_is_skipped_out_loud(clean, monkeypatch, caplo
     async def never(session, config):
         raise AssertionError("the pass ran without TMDB")
 
+    told = []
+
+    async def report(problems):
+        told.append(problems)
+
     monkeypatch.setattr(tmdb, "health", down)
     monkeypatch.setattr(monitor, "_monitor_pass", never)
+    monkeypatch.setattr(monitor.alarm, "report", report)
     run(monitor._monitor_round())
 
     assert "monitor: pass skipped, TMDB does not answer: TMDB unreachable: timed out" in caplog.text
+    assert told == [["video monitor skipped: TMDB does not answer: TMDB unreachable: timed out"]]
+
+
+@pytest.mark.parametrize("tally, problems", [
+    ({"searched": 3, "search_failed": 3}, ["every search failed (3)"]),
+    ({"searched": 3, "search_failed": 1}, []),
+    ({"unchecked": 4}, ["the usenet provider could not be asked about any post (4)"]),
+    ({"unchecked": 4, "checked": 1}, []),
+])
+def test_a_pass_tells_the_alarm_only_what_says_the_chain_is_broken(tally, problems):
+    from collections import Counter
+    assert monitor._problems(Counter(tally)) == problems
+
+
+def test_the_alarm_hears_up_or_down_in_kumas_push_form(monkeypatch):
+    asked = []
+
+    def answer(request):
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(answer)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(alarm.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(alarm.settings, "alarm_url", "https://alarms.example/api/heard/s")
+    run(alarm.report([]))
+    run(alarm.report(["every search failed (3)"]))
+    assert asked == [{"status": "up", "msg": "ok"},
+                     {"status": "down", "msg": "every search failed (3)"}]
 
 
 @pytest.mark.parametrize("released", [

@@ -3,6 +3,7 @@ that film or that episode."""
 
 import logging
 import re
+from collections import Counter
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -35,6 +36,10 @@ INSPECT_LIMIT = 40
 # a post missing more of its articles than this cannot be repaired: par2 sets
 # carry a tenth of a post at the most
 DEAD_POST_SHARE = 0.25
+
+# What one monitor pass met, for the alarm: how many usenet posts the provider
+# was asked about and how many it could not be, how many searches failed.
+tally: Counter = Counter()
 
 
 class Found(list):
@@ -160,6 +165,11 @@ async def refine_candidates(config: RuntimeConfig, candidates: list[Candidate], 
         if files and (reason := counterfeit(files, c.protocol)):
             fakes.append((c, reason))
             continue
+        if c.protocol == "usenet":
+            if declared.get("articles_sampled"):
+                tally["checked"] += 1
+            elif "articles not checked" in (declared.get("detail") or ""):
+                tally["unchecked"] += 1
         if reason := _gone(declared):
             fakes.append((c, reason))
             continue
