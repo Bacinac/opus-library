@@ -11,6 +11,9 @@ _TITLE_PARAM = re.compile(r"\s*title(\d+)\s*")
 _HEADING = re.compile(r"^(={2,6})\s*(.+?)\s*\1\s*$", re.MULTILINE)
 _TRACK_HEADING = re.compile(r"(?:track ?listing|popis pjesama|popis skladbi)\b", re.IGNORECASE)
 _WIKILINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]")
+_FILE_LINK = re.compile(r"\[\[\s*(?:file|image|datoteka|slika)\s*:[^\[\]]*\]\]", re.IGNORECASE)
+# a link cut off before it closed: its shown text is what follows the last pipe
+_OPEN_LINK = re.compile(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)$")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _REF_TAG = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
 _TRAILING_DURATION = re.compile(r"\s*\(\d{1,2}:\d{2}\)\s*$")
@@ -71,7 +74,9 @@ def _resolve_templates(text: str) -> str:
 def _clean_wiki_title(raw: str) -> str:
     text = _HTML_COMMENT.sub("", raw)
     text = _REF_TAG.sub("", text)
+    text = _FILE_LINK.sub("", text)
     text = _WIKILINK.sub(r"\1", text)
+    text = _OPEN_LINK.sub(r"\1", text)
     text = text.replace("'''", "").replace("''", "").strip()
     if len(text) >= 2 and text[0] in '"“' and text[-1] in '"”':
         text = text[1:-1].strip()

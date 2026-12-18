@@ -18,6 +18,9 @@ from opus.music.metadata.wikitext import parse_wikipedia_tracklist
      "The Three Fates"),
     ("Nothin{{'}}", "Nothin'"),
     ("{{lang|hr|Dok si pored mene}}", "Dok si pored mene"),
+    ("[[File:Eye.svg|alt=An eye|18x14px]] No", "No"),
+    ("[[Why Don't You Love Me (Hank Williams song)|Why Don't You Love Me (Like You Used to Do)?",
+     "Why Don't You Love Me (Like You Used to Do)?"),
 ])
 def test_a_title_keeps_what_its_templates_render_and_nothing_else(written, title):
     wikitext = "{{Track listing\n| title1 = Intro\n| title2 = " + written + "\n}}"
