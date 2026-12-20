@@ -4,6 +4,11 @@ file and status fragments both the movie and the episode views render.
 A unit because each of these is used by two or more resource routers and must
 read identically in all of them."""
 
+import asyncio
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
 import sqlalchemy as sa
 from pydantic import BaseModel, field_validator
 
@@ -115,15 +120,34 @@ def _file_json(media: VideoFile) -> dict:
     }
 
 
-def _playback_json(media: VideoFile) -> dict:
+@lru_cache(maxsize=512)
+def _probe_dovi(path: str, mtime_ns: int, size: int) -> int | None:
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream_side_data=dv_profile", "-of", "default=nw=1:nk=1", path],
+        capture_output=True, check=True, timeout=10, text=True,
+    )
+    return int(result.stdout.strip()) if result.stdout.strip() else None
+
+
+def _dovi_profile(path: str) -> int | None:
+    stat = Path(path).stat()
+    return _probe_dovi(path, stat.st_mtime_ns, stat.st_size)
+
+
+async def _playback_json(media: VideoFile) -> dict:
     """Everything a player needs about the FILE, whatever the file happens to be
     an episode or a film of. The path is here and deliberately not in the
     listing: where a file sits is the library's business right up until somebody
     has to open it, and then it is the only thing that matters."""
+    video = next((s for s in media.streams if s.kind == "video"), None)
+    # Profile 5 carries its colour description outside the HEVC transfer tags.
+    probe = media.video_codec == "hevc" and video and video.color_transfer in ("", None, "unknown")
     return {
         "duration_s": media.duration_s,
         "streams": [_stream_json(s) for s in media.streams],
         "path": media.path,
+        "dv_profile": await asyncio.to_thread(_dovi_profile, media.path) if probe else None,
         "container": media.container,
         "video_codec": media.video_codec,
         "width": media.width,

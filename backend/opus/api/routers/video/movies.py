@@ -80,7 +80,7 @@ async def movie_playback(movie_id: int, lang: str = "en", session=Depends(get_se
         "backdrop_url": movie.backdrop_url,
         "details": {"overview": overview_in(movie, lang), "genres": movie.genres,
                     "directors": movie.directors, "cast": movie.cast},
-        **_playback_json(movie.files[0]),
+        **await _playback_json(movie.files[0]),
     }
 
 

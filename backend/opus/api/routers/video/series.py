@@ -307,7 +307,7 @@ async def episode_playback(episode_id: int, lang: str = "en", session=Depends(ge
         "series_id": series.id,
         "season_number": episode.season.number,
         "episode_number": episode.number,
-        **_playback_json(episode.files[0]),
+        **await _playback_json(episode.files[0]),
     }
 
 

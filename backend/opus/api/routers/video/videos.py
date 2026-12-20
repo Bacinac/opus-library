@@ -66,7 +66,7 @@ async def video_playback(video_id: int, session=Depends(get_session)):
         "runtime_min": None,
         "backdrop_url": video.thumb_url,
         "uploader": video.channel.title if video.channel else video.uploader,
-        **_playback_json(video.files[0]),
+        **await _playback_json(video.files[0]),
     }
 
 
