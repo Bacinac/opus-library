@@ -14,8 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 from conftest import library, run, signed_in
 from opus import acquire, alarm, db, destination, importing
 from opus.acquire import AcquireError, JobStatus, ReleaseUnreachable
-from opus.models import (DeadPost, Episode, Movie, Season, Series, Setting, Subtitle, VideoDownload,
-                         VideoFile)
+from opus.models import (DeadPost, Episode, Movie, ReplacedRelease, Season, Series, Setting, Subtitle,
+                         VideoDownload, VideoFile)
 from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.metadata import tmdb
 from opus.video.pipeline import download, grab, groups, importer, monitor, score, search
@@ -568,7 +568,7 @@ def test_sidecars_that_would_share_a_name_are_all_kept(clean, tmp_path, monkeypa
             config = await current_runtime()
             config = RuntimeConfig({**config.values, "movies_dir": str(tmp_path / "movies")})
             dl = await session.get(VideoDownload, download_id)
-            media = await importer._persist_file(session, dl, config, source, dest)
+            media = await importer._persist_file(session, dl, config, source.parent, source, dest)
             await importing.commit(session)
             return (await session.execute(
                 select(Subtitle.lang, Subtitle.path).where(Subtitle.file_id == media.id))).all()
@@ -652,7 +652,7 @@ def test_a_real_video_is_validated_and_committed_without_consuming_its_source(cl
         download_id = await _download(movie_id)
         async with db.SessionLocal() as session:
             dl = await session.get(VideoDownload, download_id)
-            media = await importer._persist_file(session, dl, config, source, dest)
+            media = await importer._persist_file(session, dl, config, source.parent, source, dest)
             await importing.commit(session)
             return media.video_codec, media.width, media.size
 
@@ -713,7 +713,7 @@ def test_a_replacement_retires_the_old_file_and_keeps_its_own_subtitles(clean, t
             config = await current_runtime()
             config = RuntimeConfig({**config.values, "movies_dir": str(tmp_path / "movies")})
             dl = await session.get(VideoDownload, download_id)
-            media = await importer._persist_file(session, dl, config, source, dest)
+            media = await importer._persist_file(session, dl, config, source.parent, source, dest)
             await importer._retire_replaced(session, media)
             await importing.commit(session)
             files = (await session.execute(
@@ -766,12 +766,70 @@ def test_a_copy_fetched_again_under_the_same_name_leaves_no_old_subtitles(clean,
             config = await current_runtime()
             config = RuntimeConfig({**config.values, "movies_dir": str(tmp_path / "movies")})
             dl = await session.get(VideoDownload, download_id)
-            await importer._persist_file(session, dl, config, source, dest)
+            await importer._persist_file(session, dl, config, source.parent, source, dest)
             await importing.commit(session)
 
     run(scenario())
     assert dest.read_bytes() == b"good sound"
     assert not old_vtt.exists()
+
+
+def test_a_copy_landing_on_the_old_name_remembers_the_release_it_replaced(clean, tmp_path, monkeypatch):
+    shelf = tmp_path / "movies" / "Film (2020)"
+    shelf.mkdir(parents=True)
+    dest = shelf / "Film (2020).mkv"
+    dest.write_bytes(b"web copy")
+    source = tmp_path / "landing" / "Film.2020.1080p.BluRay.x264-NEWGRP.mkv"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"disc copy")
+
+    async def probe(path):
+        return {"container": "matroska", "video_codec": "h264", "width": 1920, "height": 1080,
+                "audio_langs": ["en"], "duration_s": 6000.0, "subtitle_streams": []}
+
+    async def intact(path):
+        return True
+
+    monkeypatch.setattr(importer, "probe_file", probe)
+    monkeypatch.setattr(importer, "tail_ok", intact)
+
+    async def scenario():
+        movie_id = await _film()
+        async with db.SessionLocal() as session:
+            old = VideoFile(path=str(dest), movie_id=movie_id, release_guid="post-web",
+                            release_title="Film.2020.1080p.WEB.H264-OLDGRP")
+            session.add(old)
+            await session.flush()
+            session.add(Subtitle(file_id=old.id, lang="fi", source="embedded", format="subrip",
+                                 stream_index=2))
+            await session.commit()
+            old_id = old.id
+        waiting = [await _download(movie_id, release_title="Film.2020.1080p.WEB.H264-OLDGRP",
+                                   release_guid="post-web", state="waiting_subtitles",
+                                   job_ref={"job": f"j{n}", "file_id": old_id}) for n in range(2)]
+        download_id = await _download(movie_id, release_guid="post-disc",
+                                      release_title="Film.2020.1080p.BluRay.x264-NEWGRP")
+        async with db.SessionLocal() as session:
+            config = await current_runtime()
+            config = RuntimeConfig({**config.values, "movies_dir": str(tmp_path / "movies")})
+            dl = await session.get(VideoDownload, download_id)
+            await importer._persist_file(session, dl, config, source, source, dest)
+            await importing.commit(session)
+        async with db.SessionLocal() as session:
+            gone = (await session.execute(select(
+                ReplacedRelease.release_guid, ReplacedRelease.release_title,
+                ReplacedRelease.embedded_langs))).all()
+            settled = (await session.execute(
+                select(VideoDownload.state, VideoDownload.detail)
+                .where(VideoDownload.id.in_(waiting)))).all()
+            return (gone, settled, await grab.rejected_posts(session, movie_id=movie_id),
+                    await groups.record(session, ["en"]))
+
+    gone, settled, rejected, record = run(scenario())
+    assert gone == [("post-web", "Film.2020.1080p.WEB.H264-OLDGRP", ["fi"])]
+    assert settled == [("imported", "replaced by Film.2020.1080p.BluRay.x264-NEWGRP")] * 2
+    assert {"post-web", "Film.2020.1080p.WEB.H264-OLDGRP", "post-disc"} <= rejected
+    assert record == {"oldgrp": False, "newgrp": False}
 
 
 def test_the_release_list_says_what_became_of_each_post_already_taken(quick, monkeypatch):
@@ -1301,6 +1359,38 @@ def test_a_group_is_judged_by_the_subtitles_inside_the_files_it_made(clean):
             return await groups.record(session, ["en", "hr"])
 
     assert run(go()) == {"cbfm": False, "ntb": True}
+
+
+def test_a_group_is_still_judged_by_a_file_that_gave_way_to_another(clean):
+    async def go():
+        async with db.SessionLocal() as session:
+            session.add_all([
+                ReplacedRelease(release_title="Show.S08E01.1080p.WEB.H264-DUMBRULES",
+                                embedded_langs=["fi", "sv"]),
+                ReplacedRelease(release_title="Show.S08E02.1080p.WEB.H264-NTb", embedded_langs=["en"]),
+                ReplacedRelease(release_title="Show.S08E03.1080p.BluRay.x264-CiNEFiLE")])
+            await session.commit()
+            return await groups.record(session, ["en", "hr"])
+
+    assert run(go()) == {"dumbrules": False, "ntb": True}
+
+
+def test_a_release_the_film_already_gave_up_is_not_taken_back_for_its_subtitles(releases):
+    releases.offered.extend(_subbed_offer("Film.2020.1080p.WEB.H264-NTb",
+                                          "Film.2020.720p.WEB.H264-NTb"))
+    film = run(_monitored_film(held="Film.2020.720p.WEB.H264-NTb"))
+
+    async def gave_up():
+        async with db.SessionLocal() as session:
+            session.add(ReplacedRelease(movie_id=film, release_guid="post-repost",
+                                        release_title="Film.2020.1080p.WEB.H264-NTb"))
+            await session.commit()
+
+    run(gave_up())
+    _pass_over(film)
+
+    assert releases.grabbed == []
+    assert run(_movie(film)).search_outcome == "no release on offer is expected to carry subtitles"
 
 
 def test_a_release_unknown_to_the_record_is_judged_by_its_source():

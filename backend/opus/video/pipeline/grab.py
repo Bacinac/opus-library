@@ -14,7 +14,8 @@ from opus.video.channels.base import Candidate, Channel
 from opus.video.channels.qbittorrent import QbittorrentChannel
 from opus.video.channels.sabnzbd import SabnzbdChannel
 from opus.video.channels.ytdlp import YtdlpChannel
-from opus.models import DeadPost, VideoDownload, Episode, VideoFile, Movie, WebVideo
+from opus.models import (DeadPost, Episode, Movie, ReplacedRelease, VideoDownload, VideoFile,
+                         WebVideo)
 from opus.settings_store import RuntimeConfig, current_runtime
 from opus.video.pipeline import items, naming, score, search
 
@@ -35,8 +36,22 @@ async def rejected_posts(session, *, episode_id: int | None = None,
     those that failed, the one on its way, and the one the file on the shelf
     came down in. A post missing articles does not fill itself back in; a
     re-post is a different upload under the same title, and a title is no
-    reason to refuse it."""
-    return set(await standings(session, episode_id=episode_id, movie_id=movie_id))
+    reason to refuse it. A release the item already held and gave up for
+    another is refused by its title as well: a re-post of it is the same
+    files, and taking it back is how two releases of one episode once took
+    turns on the shelf every day for a week."""
+    said = await standings(session, episode_id=episode_id, movie_id=movie_id)
+    return set(said) | await replaced_posts(session, episode_id=episode_id, movie_id=movie_id)
+
+
+async def replaced_posts(session, *, episode_id: int | None = None,
+                         movie_id: int | None = None) -> set[str]:
+    item = episode_id if episode_id is not None else movie_id
+    result = await session.execute(
+        select(ReplacedRelease.release_guid, ReplacedRelease.release_title).where(
+            (ReplacedRelease.episode_id if episode_id is not None else ReplacedRelease.movie_id)
+            == item))
+    return {name for row in result for name in row if name}
 
 
 async def standings(session, *, episode_id: int | None = None,

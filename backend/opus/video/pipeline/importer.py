@@ -11,7 +11,8 @@ from sqlalchemy.orm import selectinload
 from opus import importing
 from opus.acquire import AcquireError
 from opus.config import settings
-from opus.models import Episode, VideoDownload, VideoFile, Movie, Subtitle, WebVideo
+from opus.models import (Episode, Movie, ReplacedRelease, Subtitle, VideoDownload, VideoFile,
+                         WebVideo)
 from opus.settings_store import RuntimeConfig
 from opus.video.subtitles import extract, fetcher, opensubtitles
 from opus.video.subtitles.policy import effective_policy, evaluate
@@ -77,7 +78,7 @@ def _sidecar_names(dest: Path, sidecars: list[dict]) -> list[Path]:
 
 
 async def _persist_file(session, dl: VideoDownload, config: RuntimeConfig,
-                        source: Path, dest: Path) -> VideoFile:
+                        release: Path, source: Path, dest: Path) -> VideoFile:
     """Prepare validated video and subtitles before changing library files."""
     root = config.get({"movie": "movies_dir", "episode": "tv_dir", "web_video": "video_dir"}[dl.kind])
     files = importing.transaction(session, Path(root))
@@ -86,7 +87,7 @@ async def _persist_file(session, dl: VideoDownload, config: RuntimeConfig,
     if source == dest:
         sidecars = own_sidecars(dest)
     else:
-        sidecars = sidecar_subs(source)
+        sidecars = sidecar_subs(source, release)
     staged = await importing.run(files.copy, source, dest)
     info = await probe_file(staged)
     if not await tail_ok(staged):
@@ -99,8 +100,13 @@ async def _persist_file(session, dl: VideoDownload, config: RuntimeConfig,
         media = VideoFile(path=str(dest))
         session.add(media)
     else:
-        superseded = {p for sub in await _subtitles_for_file(session, media.id)
-                      for p in (sub.path, sub.vtt_path) if p}
+        # the new copy took the old one's name, and so its row: the release
+        # it replaces is remembered here or nowhere
+        previous = await _subtitles_for_file(session, media.id)
+        superseded = {p for sub in previous for p in (sub.path, sub.vtt_path) if p}
+        if (media.release_guid, media.release_title) != (dl.release_guid, dl.release_title):
+            _remember(session, media, previous)
+        await _settle_waiting(session, media.id, dl.release_title or str(dest), keep=dl.id)
         await session.execute(delete(Subtitle).where(Subtitle.file_id == media.id))
     media.size = staged.stat().st_size
     media.container = info["container"]
@@ -224,9 +230,9 @@ async def import_download(session, config: RuntimeConfig, dl: VideoDownload,
             if source_dir.exists():
                 raise ImportFailure(f"the release holds no video file: {_contents(source_dir)}")
             raise ImportFailure(f"completed download not found at {source_dir}")
-        source = dest = adopted
+        source = dest = release = adopted
     else:
-        source = videos[0]
+        source, release = videos[0], source_dir
         if dl.kind == "episode":
             episode = await items.episode_with_series(session, dl.episode_id)
             source = _episode_file(videos, source_dir, episode)
@@ -238,7 +244,7 @@ async def import_download(session, config: RuntimeConfig, dl: VideoDownload,
             video = await session.get(WebVideo, dl.web_video_id)
             dest = naming.render_web_path(config, video, naming.safe(source.name))
 
-    media = await _persist_file(session, dl, config, source, dest)
+    media = await _persist_file(session, dl, config, release, source, dest)
     if dl.kind in ("episode", "movie"):
         await _retire_replaced(session, media)
     files = importing.transaction(session)
@@ -278,17 +284,34 @@ async def _retire_replaced(session, media: VideoFile) -> None:
             if path not in kept:
                 importing.transaction(session).retire(Path(path))
         log.info("replaced %s with %s", file.path, media.path)
-        # its download was still asking for subtitles, for a file that is gone
-        waiting = await session.execute(select(VideoDownload).where(
-            VideoDownload.state == "waiting_subtitles",
-            VideoDownload.job_ref["file_id"].as_integer() == file.id))
-        for dl in waiting.scalars():
-            dl.state, dl.detail = "imported", f"replaced by {media.release_title or media.path}"
+        _remember(session, file, file.subtitles)
+        await _settle_waiting(session, file.id, media.release_title or media.path)
         await session.delete(file)
     held = await session.get(Episode if media.episode_id else Movie, item)
     if held.upgrade_to and not score.sharper(held.upgrade_to, score.resolution(media.release_title)):
         held.upgrade_to = None
     await session.flush()
+
+
+def _remember(session, file: VideoFile, subtitles: list[Subtitle]) -> None:
+    """The release a file came down in, as it gives way to another: what its
+    item no longer takes back, and what its group put inside its files."""
+    if not (file.release_guid or file.release_title) or not (file.movie_id or file.episode_id):
+        return
+    session.add(ReplacedRelease(
+        movie_id=file.movie_id, episode_id=file.episode_id, release_guid=file.release_guid,
+        release_title=file.release_title,
+        embedded_langs=sorted({sub.lang for sub in subtitles if sub.source == "embedded"})))
+
+
+async def _settle_waiting(session, file_id: int, by: str, keep: int | None = None) -> None:
+    """A download still asking for subtitles for a copy that is no longer on the shelf."""
+    waiting = await session.execute(select(VideoDownload).where(
+        VideoDownload.state == "waiting_subtitles",
+        VideoDownload.job_ref["file_id"].as_integer() == file_id,
+        VideoDownload.id != keep))
+    for dl in waiting.scalars():
+        dl.state, dl.detail = "imported", f"replaced by {by}"
 
 
 async def _finalize_policy(session, config: RuntimeConfig, dl: VideoDownload,

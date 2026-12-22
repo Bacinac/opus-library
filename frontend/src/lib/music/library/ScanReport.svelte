@@ -5,7 +5,7 @@
 	// on; anything else shows why it did not land.
 
 	import { t, type MessageKey } from '#lib/i18n/index.js';
-	import { Button, Tag, formatNumber, json, request, toasts } from '#lib/kit/index.js';
+	import { Button, Tag, Toggle, formatNumber, json, request, toasts } from '#lib/kit/index.js';
 	import FolderReport from './FolderReport.svelte';
 	import type { ScanReason, ScanResult, ScanState } from '#lib/music/types.js';
 
@@ -68,7 +68,7 @@
 	>
 		{#snippet above()}
 			<label class="only">
-				<input type="checkbox" bind:checked={problemsOnly} />
+				<Toggle size="small" checked={problemsOnly} onclick={() => (problemsOnly = !problemsOnly)} />
 				{t('libimport.problemsOnly', { count: formatNumber(problems) })}
 			</label>
 		{/snippet}
@@ -118,13 +118,13 @@
 		margin-top: 0.2rem;
 		color: var(--muted);
 		font-family: var(--mono, monospace);
-		font-size: 0.8em;
+		font-size: var(--fs-xs);
 	}
 	.reason {
 		display: block;
 		margin-top: 0.2rem;
 		color: var(--muted);
-		font-size: 0.8em;
+		font-size: var(--fs-xs);
 	}
 	.detail + :global(.btn) {
 		margin-top: 0.35rem;

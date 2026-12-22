@@ -217,11 +217,15 @@ def _subtitle_file(path: Path) -> bool:
             and path.is_file())
 
 
-def sidecar_subs(video_path: str | Path) -> list[dict]:
-    """Subtitles identified with this video; generic names need a single video."""
+def sidecar_subs(video_path: str | Path, release: str | Path) -> list[dict]:
+    """Subtitles identified with this video; generic names need a single video.
+    A release that landed as a bare file sits in the client's shared category
+    folder beside every other download, so only names extending its own count."""
     from opus.video.identity import EPISODE_MARKER, episode_numbers, identify_episode
 
     video = Path(video_path)
+    if Path(release).is_file():
+        return own_sidecars(video)
     identity = identify_episode(video, video.parent)
     single = len(find_video_files(video.parent)) == 1
     selected = []

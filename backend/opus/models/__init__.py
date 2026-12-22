@@ -72,6 +72,7 @@ from opus.models.video import (
     Chapter,
     MediaStream,
     Movie,
+    ReplacedRelease,
     Season,
     Series,
     Streaming,
@@ -110,7 +111,7 @@ __all__ = [
     "TIME_NONE",
     # video
     "AwardTitle", "AwardWin", "Chapter", "Episode", "MediaStream", "Movie", "Season", "Series", "Streaming",
-    "DeadPost", "Subtitle", "VideoDownload", "VideoFile", "WebChannel", "WebVideo",
+    "DeadPost", "ReplacedRelease", "Subtitle", "VideoDownload", "VideoFile", "WebChannel", "WebVideo",
     # the private half of the photographs
     "VaultFile", "VaultKey",
 ]

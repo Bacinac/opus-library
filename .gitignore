@@ -3,6 +3,7 @@
 .cf-token
 release/
 volumes/
+/.worktrees/
 backend/revision.json
 __pycache__/
 *.pyc

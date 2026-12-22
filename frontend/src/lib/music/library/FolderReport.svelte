@@ -48,7 +48,7 @@
 		overflow-wrap: anywhere;
 	}
 	.report :global(td.folder code) {
-		font-size: 0.85em;
+		font-size: var(--fs-xs);
 	}
 	.report :global(.failed) {
 		color: var(--danger);

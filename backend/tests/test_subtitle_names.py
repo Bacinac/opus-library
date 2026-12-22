@@ -56,7 +56,7 @@ def test_a_download_excludes_other_episodes_while_allowing_unambiguous_generic_s
     named(release, "Subs/3_Croatian.srt")
     named(release, "Show.S01E06.1080p.hr.srt")
     named(release, "Show.S01E05.1080p.hr.4.opus.vtt")
-    around = {Path(s["path"]).name for s in probe.sidecar_subs(release)}
+    around = {Path(s["path"]).name for s in probe.sidecar_subs(release, release.parent)}
     own = {Path(s["path"]).name for s in probe.own_sidecars(release)}
     assert around == {"Show.S01E05.1080p.hr.srt", "3_Croatian.srt"}
     assert own == {"Show.S01E05.1080p.hr.srt"}
@@ -69,9 +69,20 @@ def test_a_season_pack_assigns_only_identified_episode_subtitles(release):
                  "Subs/Show.S01E05/3_Croatian.srt"):
         named(release, name)
     selected = {Path(sub["path"]).relative_to(release.parent).as_posix()
-                for sub in probe.sidecar_subs(release)}
+                for sub in probe.sidecar_subs(release, release.parent)}
     assert selected == {"Show.S01E05.hr.srt", "Other.Release.S01E05.en.srt",
                         "Subs/Show.S01E05/3_Croatian.srt"}
+
+
+def test_a_release_landed_as_a_bare_file_takes_only_subtitles_named_after_it(tmp_path):
+    video = tmp_path / "Game Changer S08E07 Earwigs 1080p WEB-DL-NTb.mkv"
+    video.write_bytes(b"")
+    named(video, "Game Changer S08E07 Earwigs 1080p WEB-DL-NTb.en.srt")
+    named(video, "Hustle.S08E07.1080p.WEB.H264-GRP.mkv")
+    named(video, "Hustle.S08E07.1080p.WEB.H264-GRP.en.srt")
+    named(video, "_UNPACK_Hustle.S08E06/Subs/2_English.srt")
+    taken = {Path(s["path"]).name for s in probe.sidecar_subs(video, video)}
+    assert taken == {"Game Changer S08E07 Earwigs 1080p WEB-DL-NTb.en.srt"}
 
 
 @pytest.mark.parametrize(("rate", "number"), [

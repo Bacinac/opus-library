@@ -1,7 +1,9 @@
 """Real searches replayed: what the indexers and the usenet provider answered
 for an episode that once went wrong, recorded on production with the links
 replaced, run through the whole search again. A change that would send one of
-these back to the wrong release fails here instead of on the shelf."""
+these back to the wrong release fails here instead of on the shelf. A case with
+a shelf holds a copy without subtitles: what it says is the copy a replacement
+takes, past the release on the shelf and those the item already gave up."""
 
 import json
 from pathlib import Path
@@ -13,7 +15,7 @@ from conftest import run
 from opus import acquire
 from opus.acquire import AcquireError
 from opus.settings_store import RuntimeConfig
-from opus.video.pipeline import groups, search
+from opus.video.pipeline import grab, groups, search
 
 CASES = sorted((Path(__file__).parent / "acquire_cases").glob("*.json"))
 
@@ -62,6 +64,10 @@ def test_a_recorded_search_still_takes_the_release_it_should(path, monkeypatch):
     found = run(search.search_candidates(RuntimeConfig(case["config"]), episode=episode,
                                          session=object()))
     assert found, search.outcome(found, None)
+    if shelf := case.get("shelf"):
+        refused = {*shelf["held"], *shelf["replaced"]}
+        found = [c for c in grab.with_subtitles(found) if not grab.is_taken(c, refused)]
+        assert found, "no release is left to replace the copy on the shelf"
     assert found[0].title == case["first"]
     assert found[0].protocol == "usenet"
     assert found[0].guid not in buried

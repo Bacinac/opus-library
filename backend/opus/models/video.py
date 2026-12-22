@@ -325,6 +325,25 @@ class DeadPost(Base):
     died_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ReplacedRelease(Base):
+    """A release that was on the shelf for a film or an episode and gave way to
+    another. Kept apart from the file, which goes, and from the download, which
+    a cleared queue loses: it is the item's memory of what it already had, so a
+    replacement never takes it back, and the evidence of what its group puts
+    inside its files once the file itself is gone."""
+    __tablename__ = "replaced_releases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    movie_id: Mapped[int | None] = mapped_column(ForeignKey("movies.id", ondelete="CASCADE"), index=True)
+    episode_id: Mapped[int | None] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"), index=True)
+    release_guid: Mapped[str] = mapped_column(String, default="", server_default="")
+    release_title: Mapped[str] = mapped_column(String, default="", server_default="")
+    # languages of the subtitle tracks inside its file; empty for one replaced
+    # before they were kept, which says nothing of its group
+    embedded_langs: Mapped[list | None] = mapped_column(JSONB)
+    replaced_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class VideoDownload(Base):
     __tablename__ = "video_downloads"
 

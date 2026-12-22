@@ -6,14 +6,16 @@ in them. The group that made it does: of 61 files from one HDTV capture group
 3 carried an English track, of 42 from one WEB group 41 did. So what the
 library already took from a group is the forecast for its next release, and a
 group whose files came without subtitles goes down the list as soon as one of
-them has been read."""
+them has been read. A file that gave way to another still counts: forgetting
+it with the file made its group a stranger again, judged by its source, and
+taken back the next day."""
 
 import re
 from collections import defaultdict
 
 from sqlalchemy import exists, select
 
-from opus.models import Subtitle, VideoFile
+from opus.models import ReplacedRelease, Subtitle, VideoFile
 from opus.video.channels.base import Candidate
 
 _GROUP = re.compile(r"-([A-Za-z0-9]+)\W*$")
@@ -38,8 +40,12 @@ async def record(session, langs: list[str]) -> dict[str, bool]:
     A group whose files went both ways is left out, and so judged by source."""
     inside = exists().where(Subtitle.file_id == VideoFile.id, Subtitle.source == "embedded",
                             Subtitle.lang.in_(langs))
-    rows = await session.execute(
-        select(VideoFile.release_title, inside).where(VideoFile.release_title != ""))
+    rows = list(await session.execute(
+        select(VideoFile.release_title, inside).where(VideoFile.release_title != "")))
+    gone = await session.execute(
+        select(ReplacedRelease.release_title, ReplacedRelease.embedded_langs).where(
+            ReplacedRelease.release_title != "", ReplacedRelease.embedded_langs.is_not(None)))
+    rows += [(title, bool(set(held) & set(langs))) for title, held in gone]
     tally: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for title, carried in rows:
         if group := of(title):

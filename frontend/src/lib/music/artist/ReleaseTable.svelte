@@ -94,7 +94,7 @@
 						</button>
 					</td>
 					<td class="wrap">
-						<button class="title" onclick={() => ontoggletracks(release)}>
+						<button class="title tap" onclick={() => ontoggletracks(release)}>
 							<!-- the record's name where this pressing stands for it; its own
 							     where it is one of the others, which is how they are told apart -->
 							{release.stands ? release.record_title : release.title}

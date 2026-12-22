@@ -14,7 +14,7 @@ opus_check_module() {
 		-v opus-check-pip:/root/.cache/pip python:3.14-slim sh -c '
 		set -e
 		pip install -q --root-user-action=ignore --disable-pip-version-check -r /ops/audit.txt
-		pip-audit --disable-pip --progress-spinner off --vulnerability-service osv -r requirements.lock'
+		python /ops/pip-audit.py requirements.lock'
 }
 
 opus_check

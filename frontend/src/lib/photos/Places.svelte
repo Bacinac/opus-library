@@ -6,7 +6,7 @@
 	// two maps would be one too many.
 
 	import { t } from '#lib/i18n/index.js';
-	import { formatDate, formatNumber, request } from '#lib/kit/index.js';
+	import { Input, formatDate, formatNumber, request } from '#lib/kit/index.js';
 	import { tileOf } from '#lib/opus/index.js';
 
 	type Place = {
@@ -53,7 +53,9 @@
 {:else if places && !places.length}
 	<p class="dim">{t('photos.noPlaces')}</p>
 {:else if places}
-	<input class="sift" bind:value={looking} placeholder={t('photos.siftPlaces')} aria-label={t('photos.siftPlaces')} />
+	<div class="sift">
+		<Input type="search" bind:value={looking} placeholder={t('photos.siftPlaces')} label={t('photos.siftPlaces')} chars={24} />
+	</div>
 	<div class="wall">
 		{#each shown as p (p.place + p.country)}
 			<button class="card" onclick={() => onopen?.(p.place)}>
@@ -82,7 +84,6 @@
 	}
 	.sift {
 		margin-bottom: 0.8rem;
-		min-width: 14rem;
 	}
 	.wall {
 		display: grid;
