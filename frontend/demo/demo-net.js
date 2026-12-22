@@ -151,6 +151,8 @@
 		if (path === '/api/video/discover/streaming') return answer([{ id: 8, name: 'Netflix' }, { id: 337, name: 'Disney+' }, { id: 119, name: 'Prime Video' }]);
 
 		if (path === '/api/downloads') return answer(d.downloads);
+		// everything this household wants is on the shelf or on its way
+		if (path === '/api/downloads/stuck') return answer([]);
 		if (path === '/api/music/downloads/clear') { d.downloads = d.downloads.filter((x) => x.domain !== 'music' || ['queued', 'downloading', 'importing', 'downloaded'].includes(x.state)); return answer({ deleted: 1 }); }
 		if (/^\/api\/(music|video)\/downloads\/\d+/.test(path)) {
 			const id = Number(path.match(/\d+/)?.[0]); d.downloads = d.downloads.filter((x) => x.id !== id); return answer({ ok: true });
