@@ -133,7 +133,8 @@
 			{ id: 2, name: 'Guest room', module: 'player', collected: true, let_in_by: 'demo', let_in_at: '2026-09-12T16:30:00Z', seen_at: '2026-09-18T21:05:00Z', app: 'v1.0.64', person: 'gost' }
 		] });
 		if (path === '/api/auth/devices' && method === 'POST') return answer({ name: body.name || 'New device' });
-		if (path === '/api/auth/password' || path.startsWith('/api/auth/people/') || path.startsWith('/api/auth/devices/')) return answer({ ok: true });
+		if (path === '/api/auth/passkeys' && method === 'GET') return answer({ passkeys: [] });
+		if (path.startsWith('/api/auth/')) return answer({ ok: true });
 
 		if (path === '/api/version') return realFetch('/demo-version.json', { cache: 'no-store' });
 		if (path === '/api/types') return answer(['music', 'movies', 'series', 'video', 'photos']);
@@ -147,6 +148,8 @@
 			{ path: 'music/old-candidate', idle_days: 18, bytes: 1073741824 }
 		], truncated: false });
 		if (path === '/api/links') return answer([]);
+		if (path.startsWith('/api/links/')) return answer({ ok: true });
+		if (path.startsWith('/api/shared/')) return answer({ expires_at: '2026-10-19T00:00:00Z', photos: [] });
 		if (path === '/api/words') return answer({ hr: {}, en: {} });
 		if (path === '/api/video/discover/streaming') return answer([{ id: 8, name: 'Netflix' }, { id: 337, name: 'Disney+' }, { id: 119, name: 'Prime Video' }]);
 
@@ -253,6 +256,8 @@
 			const place = d.places.find((p) => p.key === d.photo_places[match[1]]);
 			return answer({ id: match[1], faces: [], place: place?.place ?? null, where: place?.at ?? null });
 		}
+		// a picture is an address the page hands the browser, and the site holds its file
+		if (/^\/api\/photos\/(faces\/)?[^/]+\/(tile|preview|play|crop|portrait)$/.test(path) || /^\/api\/photos\/people\/\d+\/morph$/.test(path)) return realFetch(input, init);
 		if (path.startsWith('/api/photos/')) return answer({ ok: true, place: body.name ?? d.places[0].place, photographs: body.day ? 4 : 1, person: { id: d.people[0].id, name: body.name ?? d.people[0].name }, born_on: body.born_on ?? null, handed_back: [] });
 
 		return answer({ detail: `Demo fixture is missing ${method} ${path}` }, 404);

@@ -50,6 +50,14 @@ build "$PLAYER" "$OUT/player" -v "$LIBRARY:$LIBRARY:ro" -e OPUS_LIBRARY_SOURCE="
 build "$LIBRARY" "$OUT/library" -e VITE_OPUS_DOWNLOADS_URL="$DOWNLOADS_URL" -e VITE_OPUS_PLAYER_URL="$PLAYER_URL"
 build "$DOWNLOADS" "$OUT/downloads" -e VITE_OPUS_LIBRARY_URL="$LIBRARY_URL" -e VITE_OPUS_PLAYER_URL="$PLAYER_URL"
 
+# Every path the pages ask for and every one the synthetic API hands on to the
+# site, held by the built site, including the ones no walk reaches.
+for module in "$PLAYER=player" "$LIBRARY=library" "$DOWNLOADS=downloads"; do
+	docker run --rm --user "$(id -u):$(id -g)" \
+		-v "$LIBRARY:$LIBRARY:ro" -v "$PLAYER:$PLAYER:ro" -v "$DOWNLOADS:$DOWNLOADS:ro" node:24 \
+		node "$LIBRARY/backend/opus_core/ops/demo-routes.mjs" "${module%=*}/frontend" "$OUT/${module#*=}"
+done
+
 # A page the synthetic API cannot answer, a missing picture or a page error
 # fails the build here rather than in front of a visitor. The image's version
 # is the playwright-core version in demo-walk/package-lock.json.

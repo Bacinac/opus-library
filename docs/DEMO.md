@@ -82,6 +82,15 @@ Every module links to the other two by their public origin; override
 to build for other origins. The Player demo serves the signed OPUS TV and OPUS
 Music APKs from `opus-player/android/dist`, as an installed Player does.
 
+Each module's `./check.sh` already holds every `/api` path its pages ask for
+against `frontend/demo/demo-net.js` (`backend/opus_core/ops/demo-routes.mjs`),
+so a page calling a route the demo cannot answer fails the check, not the next
+publication. After the build the same script asks each built site to hold
+what `demo-net.js` hands on to it (`return realFetch(input)`): a file, or a
+`_redirects` rule other than the one sending everything to the page. The
+catalogue writes the rules for its video photographs and for each person's
+face through the years ahead of that one.
+
 After the build, `deploy/demo-walk/walk.mjs` opens all three in Chromium (the
 Playwright image, its packages from `demo-walk/package-lock.json`), the Player
 a second time as a television, visits every page reachable from each module's

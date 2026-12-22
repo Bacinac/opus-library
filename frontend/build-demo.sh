@@ -20,10 +20,9 @@ mv build "$OUT"
 opus_revision HEAD false > "$OUT/demo-version.json"
 
 cp demo/demo-net.js "$OUT/"
-./demo-catalogue.sh "$OUT"
-
 cat > "$OUT/_redirects" <<'EOF'
 /*  /index.html  200
 EOF
+./demo-catalogue.sh "$OUT"
 
 echo "OPUS demo built -> $OUT"
