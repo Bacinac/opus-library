@@ -22,7 +22,7 @@ from opus.api.routers.photos import people as photos_people
 from opus.api.routers.photos import sharing as photos_sharing
 from opus.api.routers.photos import timeline as photos_timeline
 from opus.api.routers.photos import vault as photos_vault
-from opus.api.routers.video import discover, movies, series, videos
+from opus.api.routers.video import discover, movies, series, television, videos
 from opus.api.routers.video import downloads as video_downloads
 from opus.api.routers.video import library as video_library
 from opus.plugins import PLUGINS
@@ -60,6 +60,7 @@ router.include_router(photos_sharing.public)
 
 video = APIRouter(prefix="/video")
 video.include_router(discover.router)
+video.include_router(television.router)
 video.include_router(movies.router)
 video.include_router(series.router)
 video.include_router(videos.router)
