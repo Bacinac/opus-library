@@ -61,3 +61,107 @@ def test_unavailable_guide_is_distinct_from_an_empty_schedule(monkeypatch):
     with pytest.raises(xplore.GuideError):
         asyncio.run(xplore.Guide().channels())
     assert xplore._entries([], (2,), AT.date()) == []
+
+
+def test_first_request_retries_then_shares_the_channel_list(monkeypatch):
+    attempts = 0
+
+    async def read(resource, **params):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ReadTimeout("timeout")
+        return [{"id": 2, "title": "News"}]
+
+    monkeypatch.setattr(xplore, "_read", read)
+
+    async def check():
+        guide = xplore.Guide()
+        first, second = await asyncio.gather(guide.channels(), guide.channels())
+        assert first["channels"] == second["channels"] == [{"id": 2, "name": "News"}]
+        assert attempts == 2
+
+    asyncio.run(check())
+
+
+def test_failed_lineup_refresh_preserves_tuning_and_the_guide(monkeypatch, caplog):
+    clock = 0
+    calls = []
+
+    async def read(resource, **params):
+        calls.append(resource)
+        if resource == "entries":
+            return [{"id": 73, "channel_id": 2, "title": "Show",
+                     "start": "2026-10-25T02:00:00+01:00", "end": "2026-10-25T03:00:00+01:00"}]
+        if clock == 1801:
+            raise httpx.ConnectError("unavailable")
+        return [{"id": 2, "title": "News" if not clock else "Renamed"}]
+
+    monkeypatch.setattr(xplore, "_read", read)
+    monkeypatch.setattr(xplore, "monotonic", lambda: clock)
+
+    async def check():
+        nonlocal clock
+        guide = xplore.Guide()
+        assert (await guide.channels())["channels"][0]["name"] == "News"
+        clock = 1801
+        assert (await guide.channels())["channels"] == [{"id": 2, "name": "News"}]
+        assert "ConnectError" in caplog.text
+        assert (await guide.now(0, AT))["now"] == {"2": "Show"}
+        assert (await guide.schedule(2, AT.date(), AT.date()))["schedule"][0]["id"] == 73
+        assert calls == ["channels", "channels", "entries"]
+        clock += 61
+        assert (await guide.channels())["channels"][0]["name"] == "Renamed"
+
+    asyncio.run(check())
+
+
+def test_repeated_bad_lineups_do_not_extend_the_age_of_the_last_good_one(monkeypatch):
+    clock = 0
+
+    async def read(resource, **params):
+        return [] if clock else [{"id": 3, "title": "Music"}]
+
+    monkeypatch.setattr(xplore, "_read", read)
+    monkeypatch.setattr(xplore, "monotonic", lambda: clock)
+
+    async def check():
+        nonlocal clock
+        guide = xplore.Guide()
+        assert (await guide.channels())["channels"][0]["id"] == 3
+        clock = 7 * 86400 - 10
+        assert (await guide.channels())["channels"][0]["id"] == 3
+        clock += 12
+        with pytest.raises(xplore.GuideError):
+            await guide.channels()
+
+    asyncio.run(check())
+
+
+def test_rate_limit_does_not_trigger_an_early_retry(monkeypatch):
+    calls = []
+
+    async def limited(resource, **params):
+        calls.append(resource)
+        request = httpx.Request("GET", "https://example.test/channels")
+        httpx.Response(429, request=request, headers={"Retry-After": "30"}).raise_for_status()
+
+    monkeypatch.setattr(xplore, "_read", limited)
+    with pytest.raises(xplore.GuideError):
+        asyncio.run(xplore.Guide().channels())
+    assert calls == ["channels"]
+
+
+def test_today_preview_keeps_the_next_two_titles_per_channel(monkeypatch):
+    async def read(resource, **params):
+        if resource == "channels":
+            return [{"id": 2, "title": "News"}, {"id": 3, "title": "Music"}]
+        return [{"id": i + channel * 10, "channel_id": channel, "title": f"Show {i}",
+                 "start": f"2026-10-25T0{i}:00:00+01:00", "end": f"2026-10-25T0{i + 1}:00:00+01:00"}
+                for channel in (2, 3) for i in (4, 2, 3, 5)]
+
+    monkeypatch.setattr(xplore, "_read", read)
+    data = asyncio.run(xplore.Guide().now(0, AT))
+    assert data["now"] == {"2": "Show 2", "3": "Show 2"}
+    for channel in ("2", "3"):
+        assert [item["name"] for item in data["upcoming"][channel]] == ["Show 3", "Show 4"]
