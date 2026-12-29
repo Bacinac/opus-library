@@ -401,3 +401,36 @@ def test_radio_variants_are_square_and_distinct_from_the_original(held):
         variants.append(image(80, 50)[0])
     assert variants[0] > variants[1] + 15
     assert run(store.sized(picture, 160))[0].read_bytes() == logo
+
+
+def test_radio_cover_requires_matching_artist_and_title(held, monkeypatch):
+    from opus.api.routers.music import radio
+
+    class Catalogue:
+        async def search_tracks(self, query):
+            return [{"artist": {"name": "Band"}, "title": "Song", "album": {"id": 8}, "source": "test"}]
+
+        async def get_album(self, album, source):
+            assert (album, source) == (8, "test")
+            return {"cover_medium": DEEZER}
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(radio, "CatalogClient", Catalogue)
+
+    async def scenario():
+        async with db.SessionLocal() as session:
+            row = RadioStation(name="FM", url="https://radio.example/live", sort_order=0)
+            session.add(row)
+            await session.flush()
+            path = f"/api/music/radio/stations/{row.id}/artwork"
+            await session.commit()
+        async with library(await signed_in("ivo")) as client:
+            response = await client.get(path, params={"artist": "BAND", "title": "Song"})
+            assert response.json()["cover_url"].startswith("/api/pictures/")
+            for artist, title in [("Band", "Song Live"), ("Another", "Song")]:
+                response = await client.get(path, params={"artist": artist, "title": title})
+                assert response.json() == {"cover_url": None}
+
+    run(scenario())

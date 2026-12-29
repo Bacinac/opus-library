@@ -1,14 +1,17 @@
 """Radio stations, as the shelf lists them."""
 
+import asyncio
 import re
 from collections.abc import Iterable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opus.db import get_session
 from opus.models import RadioStation
+from opus.music.metadata.catalog import CatalogClient
+from opus.music.textnorm import norm
 from opus.pictures import door
 
 router = APIRouter()
@@ -53,3 +56,37 @@ async def station(station_id: int, session: AsyncSession = Depends(get_session))
     if found is None:
         raise HTTPException(404, "no such station")
     return (await _cards([found]))[0]
+
+
+async def _cover(artist: str, title: str) -> str | None:
+    key = norm(artist), norm(title)
+    if not all(key):
+        return None
+    catalog = CatalogClient()
+    try:
+        for track in await catalog.search_tracks(f"{artist} {title}"):
+            performer = (track.get("artist") or {}).get("name") or ""
+            if (norm(performer), norm(track.get("title") or "")) != key:
+                continue
+            album = track.get("album") or {}
+            if album.get("cover_medium"):
+                return album["cover_medium"]
+            if album.get("id"):
+                record = await catalog.get_album(album["id"], track["source"])
+                if record.get("cover_medium"):
+                    return record["cover_medium"]
+        return None
+    finally:
+        await catalog.close()
+
+
+@router.get("/radio/stations/{station_id}/artwork")
+async def artwork(station_id: int, artist: str = Query(min_length=1, max_length=160),
+                  title: str = Query(min_length=1, max_length=240), session: AsyncSession = Depends(get_session)):
+    if await session.get(RadioStation, station_id) is None:
+        raise HTTPException(404, "no such station")
+    try:
+        async with asyncio.timeout(6):
+            return {"cover_url": await _cover(artist.strip(), title.strip())}
+    except TimeoutError as exc:
+        raise HTTPException(504, "radio artwork lookup timed out") from exc
