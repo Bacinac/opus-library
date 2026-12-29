@@ -323,12 +323,15 @@ def _sized_path(picture_id: int, width: int, stamp: str, clear: bool) -> Path:
     return ROOT / "sized" / str(width) / _shard(picture_id) / f"{picture_id}-{stamp}{suffix}"
 
 
-def _derive(original: Path, target: Path, width: int, clear: bool) -> None:
+def _derive(original: Path, target: Path, width: int, clear: bool, radio: str | None) -> None:
     import pyvips
 
-    # constrained by width alone: a poster asked for at 320 is 320 across
-    image = pyvips.Image.thumbnail(str(original), width, height=10_000_000,
-                                   size=pyvips.enums.Size.DOWN)
+    if radio:
+        from opus.pictures.radio import square
+        image = square(pyvips.Image.new_from_file(str(original)), width, radio)
+    else:
+        image = pyvips.Image.thumbnail(str(original), width, height=10_000_000,
+                                       size=pyvips.enums.Size.DOWN)
     target.parent.mkdir(parents=True, exist_ok=True)
     _, options = _encoding(clear)
     # the extension stays last: libvips picks the encoder from it
@@ -414,15 +417,17 @@ async def _taken(picture_id: int, source: str, tries: int) -> dict:
             "tries": 0, "retry_at": None}
 
 
-async def sized(picture: Picture, asked: int) -> tuple[Path, str]:
+async def sized(picture: Picture, asked: int, radio: str | None = None) -> tuple[Path, str]:
     """The file to send for a screen that draws the picture `asked` across."""
     original = original_path(picture.file)
     width = width_for(asked)
     kind = picture.kind or ("image/png" if original.suffix.lower() == ".png" else "image/jpeg")
-    if picture.width and picture.width <= width and kind in DRAWN_AS_IS:
+    if not radio and picture.width and picture.width <= width and kind in DRAWN_AS_IS:
         return original, kind
-    clear = kind in CLEAR or original.suffix.lower() in (".png", ".webp", ".gif")
+    clear = radio is not None or kind in CLEAR or original.suffix.lower() in (".png", ".webp", ".gif")
     stamp = await asyncio.to_thread(_stamp, original)
+    if radio:
+        stamp += f"-radio-{radio}"
     target = _sized_path(picture.id, width, stamp, clear)
     if not target.exists():
         making = _making.get(target)
@@ -431,7 +436,7 @@ async def sized(picture: Picture, asked: int) -> tuple[Path, str]:
         async with making:
             if not target.exists():
                 async with _deriving:
-                    await asyncio.to_thread(_derive, original, target, width, clear)
+                    await asyncio.to_thread(_derive, original, target, width, clear, radio)
     return target, "image/webp" if clear else "image/jpeg"
 
 

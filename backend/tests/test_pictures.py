@@ -308,6 +308,7 @@ def test_the_radio_is_listed_in_its_order_with_its_logos_held_here(held):
     assert [s["name"] for s in listed] == ["First", "Second"]
     assert listed[0]["url"] == "http://a.example:8000/"
     assert listed[0]["logo"].startswith("/api/pictures/")
+    assert listed[0]["logo"].endswith("/radio")
     assert listed[1]["logo"] is None
     assert one == listed[0]
     assert missing == 404
@@ -367,3 +368,36 @@ def test_a_wanted_picture_waits_its_turn_in_the_list(held):
     second, wanted, after = run(scenario())
     assert wanted == [(second, "https://example.org/b.jpg")]
     assert after == []
+
+
+@pytest.mark.parametrize(("name", "short", "frequency"), [
+    ("100.5 | Radio Student (Public Radio)", "Radio Student", "100,5 MHz"),
+    ("HRT Radio Sljeme 88.1 (Adult Hits)", "HRT Radio Sljeme", "88,1 MHz"),
+    ("Radio 101 Croatia", "Radio 101", None),
+    ("Station (Live)", "Station (Live)", None),
+])
+def test_radio_names_keep_numbers_that_are_not_frequencies(name, short, frequency):
+    from opus.api.routers.music.radio import _station
+
+    original = RadioStation(name=name, url="https://station.invalid/live")
+    card = _station(original)
+    assert (card["name"], card["frequency"]) == (short, frequency)
+    assert original.name == name
+
+
+def test_radio_variants_are_square_and_distinct_from_the_original(held):
+    logo = pyvips.Image.black(100, 20, bands=3).write_to_buffer(".png")
+    original = store._write_original(99, logo, "image/png")
+    picture = Picture(id=99, file=original, kind="image/png", width=100, height=20)
+    variants = []
+    for theme in ("light", "dark"):
+        path, kind = run(store.sized(picture, 160, theme))
+        assert kind == "image/webp"
+        image = pyvips.Image.new_from_file(str(path))
+        assert (image.width, image.height) == (160, 160)
+        assert image(0, 0)[3] == 0
+        assert image(80, 80)[0] < 15
+        assert image(80, 50)[0] > 200
+        variants.append(image(80, 50)[0])
+    assert variants[0] > variants[1] + 15
+    assert run(store.sized(picture, 160))[0].read_bytes() == logo
