@@ -107,7 +107,8 @@ Android phone and television gives the interface's system font.
 
 Before anything can be published, every built file goes through the clone's
 `publicgate.command`; a clone without one does not build the demo at all.
-Publishing needs a Cloudflare Pages token in `.cf-token`.
+Publishing takes a Cloudflare Pages token from `CLOUDFLARE_API_TOKEN`,
+Wrangler's own variable, and refuses to start without it.
 
 A single module's demo can be built on its own with `frontend/build-demo.sh`
 in that module's repository; the Player's takes the catalogue from the Library

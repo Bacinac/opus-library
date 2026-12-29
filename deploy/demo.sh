@@ -7,6 +7,7 @@
 #   ./deploy/demo.sh            build, walk and gate into release/demo/{player,library,downloads}
 #   ./deploy/demo.sh --shots    also retake each module's docs/screenshots from the walked demo
 #   ./deploy/demo.sh --deploy   additionally publish the three Cloudflare Pages projects
+#                               (the token in CLOUDFLARE_API_TOKEN)
 set -euo pipefail
 
 LIBRARY="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,10 +22,11 @@ for arg in "$@"; do
 	case "$arg" in
 		--deploy) DEPLOY=1 ;;
 		--shots) SHOTS=1 ;;
-		-h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) echo "unknown option: $arg" >&2; exit 2 ;;
 	esac
 done
+[[ $DEPLOY == 0 || -n "${CLOUDFLARE_API_TOKEN:-}" ]] || { echo "Cloudflare token missing: set CLOUDFLARE_API_TOKEN" >&2; exit 1; }
 
 PLAYER_URL=${OPUS_DEMO_PLAYER_URL:-https://demo-opus.boskovic.biz}
 LIBRARY_URL=${OPUS_DEMO_LIBRARY_URL:-https://demo-opus-library.boskovic.biz}
@@ -98,9 +100,6 @@ find "$OUT" -type f -print0 | xargs -0 "$GATE" scan --files
 
 [[ $DEPLOY == 1 ]] || { echo "OPUS demo built, walked and gated -> $OUT"; exit 0; }
 
-TOKEN_FILE=${OPUS_CF_TOKEN_FILE:-$LIBRARY/.cf-token}
-[[ -s "$TOKEN_FILE" ]] || { echo "Cloudflare token missing: $TOKEN_FILE" >&2; exit 1; }
-CLOUDFLARE_API_TOKEN=$(tr -d ' \n\r\t' < "$TOKEN_FILE")
 CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-3e7a41dadfd065fac67c6922c3f3b43e}
 export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
 

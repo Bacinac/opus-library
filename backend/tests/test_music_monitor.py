@@ -7,7 +7,7 @@ from conftest import run
 from opus import db
 from opus.models import (Artist, ChannelName, MusicDownload, MusicDownloadStatus, Release,
                          ReleaseStatus)
-from opus.music.pipeline import monitor
+from opus.music.pipeline import grab, monitor
 
 DAY = datetime.timedelta(days=1)
 
@@ -25,7 +25,8 @@ async def _releases(*releases: Release) -> None:
 
 
 async def _wanted(started: datetime.datetime) -> list[int]:
-    return sorted(await monitor._want_new_releases(started))
+    fresh, unfound = await monitor._want_new_releases(started)
+    return sorted(fresh + unfound)
 
 
 def test_a_record_not_yet_out_is_never_wanted(clean):
@@ -71,8 +72,41 @@ def test_a_failed_discography_sync_names_what_went_wrong(clean, monkeypatch, cap
         raise TimeoutError()
 
     monkeypatch.setattr(monitor.discography, "sync_artist", times_out)
-    monkeypatch.setattr(monitor.grab, "spawn_grab_bulk", lambda ids: pytest.fail("nothing is new"))
+    monkeypatch.setattr(monitor.grab, "spawn_grab_bulk",
+                        lambda ids, **kw: pytest.fail("nothing is new"))
     with caplog.at_level(logging.WARNING, logger="opus.music.pipeline"):
         run(monitor._monitor_pass())
 
     assert "discography sync failed for artist 1: TimeoutError()" in caplog.text
+
+
+def test_a_record_asked_again_skips_its_dead_source_and_stops_at_the_cap(clean, monkeypatch):
+    started = datetime.datetime.now(datetime.UTC)
+    before = started - 10 * DAY
+    run(_releases(
+        Release(id=2, artist_id=1, title="Tidal had two of twelve", release_date=_day(-5 * DAY),
+                status=ReleaseStatus.FAILED, created_at=before),
+        Release(id=3, artist_id=1, title="Spent", release_date=_day(-5 * DAY),
+                status=ReleaseStatus.FAILED, created_at=before),
+    ))
+
+    async def downloads():
+        async with db.SessionLocal() as session:
+            session.add(MusicDownload(release_id=2, channel=ChannelName.TIDAL,
+                                      status=MusicDownloadStatus.FAILED))
+            session.add_all(MusicDownload(release_id=3, channel=ChannelName.TIDAL,
+                                          status=MusicDownloadStatus.FAILED)
+                            for _ in range(grab.MAX_RECOVERY_DOWNLOADS))
+            await session.commit()
+
+    async def nothing_new(artist_id):
+        pass
+
+    asked: list[tuple[list[int], bool]] = []
+    run(downloads())
+    monkeypatch.setattr(monitor.discography, "sync_artist", nothing_new)
+    monkeypatch.setattr(monitor.grab, "spawn_grab_bulk",
+                        lambda ids, recovery=False: asked.append((ids, recovery)))
+    run(monitor._monitor_pass())
+
+    assert asked == [([2], True)]

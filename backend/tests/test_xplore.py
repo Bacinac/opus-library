@@ -165,3 +165,35 @@ def test_today_preview_keeps_the_next_two_titles_per_channel(monkeypatch):
     assert data["now"] == {"2": "Show 2", "3": "Show 2"}
     for channel in ("2", "3"):
         assert [item["name"] for item in data["upcoming"][channel]] == ["Show 3", "Show 4"]
+
+
+def test_late_evening_preview_takes_the_next_titles_from_tomorrow(monkeypatch):
+    days = []
+
+    async def read(resource, **params):
+        if resource == "channels":
+            return [{"id": 2, "title": "News"}]
+        day = params["date"]
+        days.append(day)
+        if day == "2026-12-29":
+            slots = [(1, "2026-12-29T22:00", "2026-12-29T23:30", "Film"),
+                     (2, "2026-12-29T23:30", "2026-12-30T00:30", "Late")]
+        else:
+            slots = [(2, "2026-12-29T23:30", "2026-12-30T00:30", "Late"),
+                     (3, "2026-12-30T00:30", "2026-12-30T02:00", "Night"),
+                     (4, "2026-12-30T02:00", "2026-12-30T03:00", "Dawn")]
+        return [{"id": key, "channel_id": 2, "title": title,
+                 "start": f"{start}:00+01:00", "end": f"{end}:00+01:00"}
+                for key, start, end, title in slots]
+
+    monkeypatch.setattr(xplore, "_read", read)
+    guide = xplore.Guide()
+    at = datetime(2026, 12, 29, 23, 40, tzinfo=xplore.ZONE)
+    data = asyncio.run(guide.now(0, at))
+    assert data["now"] == {"2": "Late"}
+    assert [item["name"] for item in data["upcoming"]["2"]] == ["Night", "Dawn"]
+    assert days == ["2026-12-29", "2026-12-30"]
+
+    days.clear()
+    asyncio.run(xplore.Guide().now(0, at.replace(hour=17)))
+    assert days == ["2026-12-29"]

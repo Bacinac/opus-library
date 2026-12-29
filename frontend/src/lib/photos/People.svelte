@@ -13,6 +13,7 @@
 	import {
 		ArmedButton,
 		Button,
+		Input,
 		formatDate,
 		formatNumber,
 		json,
@@ -105,11 +106,6 @@
 		if (!done) return;
 		picked = new Set();
 		await reload();
-	}
-
-	function takeFocus(node: HTMLInputElement) {
-		node.focus();
-		node.select();
 	}
 
 	async function rename(who: { id: number; name: string }, name: string) {
@@ -206,14 +202,11 @@
 		<section class="life">
 			<header>
 				{#if life.person && me.admin && editing === life.person.id}
-					<!-- focused when it appears rather than by the attribute, which
-					     moves focus for a screen reader that never asked to go there -->
-					<input
-						class="rename"
-						use:takeFocus
+					<Input
+						focus
 						value={life.person.name}
-						aria-label={t('people.renamePerson')}
-						onblur={(e) => rename(life.person!, e.currentTarget.value)}
+						label={t('people.renamePerson')}
+						onblur={(v) => rename(life.person!, v)}
 						onkeydown={(e) => {
 							if (e.key === 'Enter') e.currentTarget.blur();
 							else if (e.key === 'Escape') editing = null;
@@ -226,12 +219,12 @@
 				{:else if life.person}
 					<strong>{life.person.name}</strong>
 				{:else if me.admin}
-					<input
+					<Input
 						list="known-people-lives"
 						placeholder={t('people.who')}
-						aria-label={t('people.who')}
-						value={naming[key] ?? ''}
-						oninput={(e) => (naming = { ...naming, [key]: e.currentTarget.value })}
+						label={t('people.who')}
+						bind:value={naming[key]}
+						chars={20}
 						onkeydown={(e) => e.key === 'Enter' && give(life)}
 					/>
 					<Button size="small" disabled={!(naming[key] ?? '').trim()} onclick={() => give(life)}>
@@ -242,14 +235,13 @@
 					<Tag tone={life.certain ? 'busy' : 'quiet'} dashed={!life.certain}>
 						<span class="star">✳</span>
 						{#if me.admin && editing === -life.person.id}
-							<input
-								class="date"
+							<Input
 								type="date"
-								use:takeFocus
+								focus
 								value={who?.born_on ?? ''}
-								aria-label={t('people.bornAsk')}
+								label={t('people.bornAsk')}
 								onblur={() => (editing = null)}
-								onchange={(e) => e.currentTarget.value && born(life.person!, e.currentTarget.value)}
+								onchange={(v) => v && born(life.person!, v)}
 							/>
 						{:else if who?.born_source === 'contacts' && who.born_on}
 							<!-- kept in the address book, and a field editable in two
@@ -394,22 +386,6 @@
 	}
 	.asname:hover {
 		border-bottom-color: var(--border);
-	}
-	.rename {
-		font-weight: 600;
-		padding: 0.15rem 0.4rem;
-	}
-	.life header input:not(.rename):not(.date) {
-		font-size: var(--fs-m);
-		padding: 0.25rem 0.5rem;
-		min-width: 13rem;
-	}
-	.date {
-		font: inherit;
-		padding: 0;
-		border: 0;
-		background: none;
-		color: inherit;
 	}
 	.star {
 		opacity: 0.55;

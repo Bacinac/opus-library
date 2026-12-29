@@ -1,6 +1,5 @@
 .env
 .install-admin
-.cf-token
 release/
 volumes/
 /.worktrees/

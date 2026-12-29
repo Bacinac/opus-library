@@ -49,7 +49,9 @@ async def _monitor_pass():
 
     A recent record whose search found nothing is asked about again on every
     pass while it is still recent: a release is rarely posted anywhere on the
-    day it comes out."""
+    day it comes out. That ask is a recovery: a source whose download of the
+    record already failed is not asked again, and a record that has spent its
+    downloads is not asked about at all."""
     started = datetime.now(timezone.utc)
     async with SessionLocal() as session:
         artist_ids = list((await session.execute(
@@ -62,18 +64,22 @@ async def _monitor_pass():
         except Exception as exc:
             log.warning("monitor: discography sync failed for artist %s: %r", artist_id, exc)
 
-    release_ids = await _want_new_releases(started)
-    if release_ids:
-        grab.spawn_grab_bulk(release_ids)
+    fresh, unfound = await _want_new_releases(started)
+    if fresh:
+        grab.spawn_grab_bulk(fresh)
+    if unfound:
+        grab.spawn_grab_bulk(unfound, recovery=True)
 
 
-async def _want_new_releases(started: datetime) -> list[int]:
+async def _want_new_releases(started: datetime) -> tuple[list[int], list[int]]:
     today = started.strftime("%Y-%m-%d")
     cutoff = (started - timedelta(days=settings.monitor_new_release_days)).strftime("%Y-%m-%d")
     held = (select(MusicFile.id)
             .join(Track, Track.id == MusicFile.track_id)
             .where(Track.release_id == Release.id).exists())
     tried = select(MusicDownload.id).where(MusicDownload.release_id == Release.id).exists()
+    downloads = (select(func.count()).select_from(MusicDownload)
+                 .where(MusicDownload.release_id == Release.id).scalar_subquery())
     announced = func.to_char(Release.created_at, "YYYY-MM-DD") < Release.release_date
     async with SessionLocal() as session:
         fresh = list((await session.execute(
@@ -96,7 +102,8 @@ async def _want_new_releases(started: datetime) -> list[int]:
                    Release.status == ReleaseStatus.FAILED,
                    Release.release_date >= cutoff,
                    Release.release_date <= today,
-                   ~held)
+                   ~held,
+                   downloads < grab.MAX_RECOVERY_DOWNLOADS)
         )).scalars())
         for release in fresh + unfound:
             release.status = ReleaseStatus.WANTED
@@ -104,4 +111,4 @@ async def _want_new_releases(started: datetime) -> list[int]:
                      release.artist.name, release.title, release.release_date,
                      "" if release in fresh else ", asked again")
         await session.commit()
-    return [r.id for r in fresh + unfound]
+    return [r.id for r in fresh], [r.id for r in unfound]

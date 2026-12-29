@@ -158,8 +158,23 @@ class Guide:
         ids = tuple(ch["id"] for ch in channels[page * GROUP:(page + 1) * GROUP])
         if not ids:
             raise LookupError
-        shows = await self._load(at.date(), ids)
         moment = at.timestamp()
+        shows = await self._load(at.date(), ids)
+        ahead = {}
+        for show in shows:
+            if show["start"] > moment:
+                ahead[show["channel"]] = ahead.get(show["channel"], 0) + 1
+        tomorrow = at.date() + timedelta(days=1)
+        midnight = datetime.combine(tomorrow, wall_time.min, ZONE).timestamp()
+        if midnight - moment < 6 * 3600 and any(ahead.get(key, 0) < 2 for key in ids):
+            # A1 cuts a day at midnight, so late in the evening the next titles are tomorrow's
+            try:
+                later = await self._load(tomorrow, ids)
+            except GuideError:
+                log.warning("A1 guide for the day after %s is unavailable", at.date())
+            else:
+                known = {(show["channel"], show["id"]) for show in shows}
+                shows = shows + [show for show in later if (show["channel"], show["id"]) not in known]
         current, upcoming = {}, {}
         for show in shows:
             channel = str(show["channel"])

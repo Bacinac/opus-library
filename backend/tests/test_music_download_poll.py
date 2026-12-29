@@ -63,8 +63,8 @@ async def _download(**fields) -> tuple[int, int]:
         session.add(release)
         await session.flush()
         row = MusicDownload(release_id=release.id, channel="slskd",
-                            status=MusicDownloadStatus.DOWNLOADING, job_ref={"job": "j1"},
-                            **fields)
+                            status=MusicDownloadStatus.DOWNLOADING,
+                            **{"job_ref": {"job": "j1"}, **fields})
         session.add(row)
         await session.commit()
         return release.id, row.id
@@ -111,3 +111,27 @@ def test_a_stall_the_client_will_not_drop_waits_for_the_next_poll(poll):
 
     assert run(_row(download_id)).status == MusicDownloadStatus.DOWNLOADING
     assert poll.asked == []
+
+
+def test_a_download_deleted_mid_poll_leaves_the_others_polled(poll, monkeypatch):
+    _, gone_id = run(_download())
+    _, kept_id = run(_download(job_ref={"job": "j2"}))
+    imported: list[int] = []
+
+    async def deleted_meanwhile(job_ref):
+        if job_ref["job"] == "j1":
+            async with db.SessionLocal() as session:
+                await session.delete(await session.get(MusicDownload, gone_id))
+                await session.commit()
+        return JobStatus("complete", directory=f"/landing/{job_ref['job']}")
+
+    async def importing(download_id):
+        imported.append(download_id)
+
+    poll.job_status = deleted_meanwhile
+    monkeypatch.setattr(download.destination, "refused", lambda music_dir: None)
+    monkeypatch.setattr(download.importer, "import_download", importing)
+    run(download._poll_once())
+
+    assert imported == [kept_id]
+    assert run(_row(kept_id)).job_ref == {"job": "j2", "directory": "/landing/j2"}

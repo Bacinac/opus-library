@@ -34,10 +34,10 @@ def spawn_grab(release_id: int, mode: str = "full", *, recovery: bool = False):
 _bulk_sem = asyncio.Semaphore(2)
 
 
-def spawn_grab_bulk(release_ids: list[int], mode: str = "full"):
+def spawn_grab_bulk(release_ids: list[int], mode: str = "full", *, recovery: bool = False):
     async def _one(release_id: int):
         async with _bulk_sem:
-            await grab_release(release_id, mode)
+            await grab_release(release_id, mode, recovery=recovery)
 
     for release_id in release_ids:
         passes.spawn(_one(release_id))

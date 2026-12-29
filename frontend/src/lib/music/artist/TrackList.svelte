@@ -5,7 +5,7 @@
 	// is the page's — this view only says which row it happened on.
 
 	import { t } from '#lib/i18n/index.js';
-	import { ArmedButton, Button, duration, formatNumber } from '#lib/kit/index.js';
+	import { ArmedButton, Button, Input, duration, formatNumber } from '#lib/kit/index.js';
 	import { sameTitle } from '#lib/music/releases.js';
 	import type { ReleaseTracks, TrackRow } from '#lib/music/types.js';
 
@@ -37,11 +37,6 @@
 
 	// which row has its file's tags open, one at a time
 	let showTags = $state<number | null>(null);
-
-	function focusSelect(node: HTMLInputElement) {
-		node.focus();
-		node.select();
-	}
 
 	const fileTitle = (row: TrackRow) =>
 		row.file_name
@@ -75,12 +70,11 @@
 		>
 			<span class="pos">{row.position}.</span>
 			{#if editingRow?.id === row.id}
-				<input
-					class="title-edit"
-					type="text"
+				<Input
 					bind:value={editingTitle}
-					use:focusSelect
-					aria-label={t('artist.editTitle')}
+					focus
+					label={t('artist.editTitle')}
+					chars={32}
 					onkeydown={(e) => {
 						if (e.key === 'Enter') onsavetitle(row);
 						else if (e.key === 'Escape') oncanceledit();
@@ -257,10 +251,6 @@
 	.tracks li:hover .edit-title,
 	.edit-title:focus-within {
 		opacity: 1;
-	}
-	.title-edit {
-		width: min(22rem, 60%);
-		padding: 0.05rem 0.4rem;
 	}
 	.retag-row {
 		margin: 0.3rem 0 0.5rem;

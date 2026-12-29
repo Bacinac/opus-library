@@ -123,6 +123,8 @@ async def _poll_once():
             if status.directory and download.job_ref.get("directory") != status.directory:
                 async with SessionLocal() as session:
                     row = await session.get(MusicDownload, download.id)
+                    if row is None:
+                        continue
                     row.job_ref = {**row.job_ref, "directory": status.directory}
                     await session.commit()
             await importer.import_download(download.id)

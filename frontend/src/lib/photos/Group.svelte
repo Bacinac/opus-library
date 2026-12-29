@@ -12,6 +12,7 @@
 		ArmedButton,
 		Button,
 		Dialog,
+		Input,
 		Picks,
 		formatDate,
 		formatNumber,
@@ -289,21 +290,19 @@
 			<div class="name">
 				{#if person}
 					<strong>{person.name}</strong>
-					<input
-						class="born"
+					<Input
 						type="date"
-						title={t('people.bornAsk')}
-						aria-label={t('people.bornAsk')}
+						label={t('people.bornAsk')}
 						value={known.byId.get(person.id)?.born_on ?? ''}
-						onchange={(e) => e.currentTarget.value && setBorn(person!, e.currentTarget.value)}
+						onchange={(v) => v && setBorn(person!, v)}
 					/>
 				{/if}
-				<input
-					class="who"
+				<Input
 					list="known-people"
 					bind:value={naming}
 					placeholder={picked.size ? t('people.whoChosen') : person ? t('people.rename') : t('people.who')}
-					aria-label={t('people.who')}
+					label={t('people.who')}
+					chars={24}
 					onkeydown={(e) => e.key === 'Enter' && naming.trim() && give(naming)}
 				/>
 				<datalist id="known-people">
@@ -410,12 +409,6 @@
 		align-items: center;
 		flex-wrap: wrap;
 		padding-bottom: 0.6rem;
-	}
-	.who {
-		min-width: 16rem;
-	}
-	.born {
-		font-size: var(--fs-s);
 	}
 	.leans {
 		padding-bottom: 0.6rem;
