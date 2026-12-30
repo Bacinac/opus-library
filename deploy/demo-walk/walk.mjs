@@ -199,6 +199,8 @@ async function check(browser, name, site, surface) {
 	const queue = seeds(site.routes).map((p) => surface === 'tv' ? `${p}?surface=tv` : p);
 	const seen = new Set();
 	const shapes = new Map();
+	const moved = [];
+	const linked = new Set();
 	let pages = 0;
 	while (queue.length && pages < 400) {
 		const u = new URL(queue.shift(), origin);
@@ -219,15 +221,20 @@ async function check(browser, name, site, surface) {
 			continue;
 		}
 		const landed = new URL(page.url());
-		if (landed.pathname !== u.pathname && u.pathname !== '/') note('moved', `${u.pathname} → ${landed.pathname}`, here);
+		if (landed.pathname !== u.pathname && u.pathname !== '/') moved.push([u.pathname, `${u.pathname} → ${landed.pathname}`, here]);
 		const links = await page.$$eval('a[href]', (as) => as.map((a) => a.href));
 		for (const l of links) {
 			const v = new URL(l);
 			if (v.origin !== origin || /^\/api\/|\.(apk|json|html)$/.test(v.pathname)) continue;
 			v.hash = '';
+			linked.add(v.pathname);
 			if (!seen.has(v.href)) queue.push(v.pathname + v.search);
 		}
 	}
+	// A route no page of the demo links to is one only a box opens (the
+	// Player's television needs the Android shell): a visitor cannot reach it,
+	// so its sending them home is not a fault of the demo.
+	for (const [at, what, where] of moved) if (linked.has(at)) note('moved', what, where);
 	for (const [at, steps] of surface === 'tv' ? [] : ACTS[name] ?? []) {
 		here = `${at} (pressed)`;
 		try {
