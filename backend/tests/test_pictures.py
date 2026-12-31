@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import threading
 
 import httpx
 import pytest
@@ -174,6 +175,26 @@ def test_two_screens_asking_for_one_new_size_at_once_both_get_it(held, monkeypat
     answers = run(scenario())
     assert [answer.status_code for answer in answers] == [200] * 4
     assert {pyvips.Image.new_from_buffer(answer.content, "").width for answer in answers} == {640}
+
+
+def test_two_widths_of_one_cover_can_be_written_at_the_same_time(held, monkeypatch):
+    original = store._write_original(99, jpeg(1000, 1000), "image/jpeg")
+    picture = Picture(id=99, file=original, kind="image/jpeg", width=1000, height=1000)
+    written = threading.Barrier(2, timeout=5)
+    encode = pyvips.Image.write_to_file
+
+    def write(image, path, *args, **kwargs):
+        encode(image, path, *args, **kwargs)
+        written.wait()
+
+    monkeypatch.setattr(pyvips.Image, "write_to_file", write)
+
+    async def scenario():
+        return await asyncio.gather(store.sized(picture, 320), store.sized(picture, 640))
+
+    results = run(scenario())
+    assert [pyvips.Image.new_from_file(str(path)).width for path, _ in results] == [320, 640]
+    assert not list((store.ROOT / ".incoming").iterdir())
 
 
 def test_a_larger_size_the_source_refuses_falls_back_to_the_address_given(held, monkeypatch):

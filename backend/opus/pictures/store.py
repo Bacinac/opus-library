@@ -335,7 +335,7 @@ def _derive(original: Path, target: Path, width: int, clear: bool, radio: str | 
     target.parent.mkdir(parents=True, exist_ok=True)
     _, options = _encoding(clear)
     # the extension stays last: libvips picks the encoder from it
-    staging = ROOT / ".incoming" / f"{target.stem}.{os.getpid()}{target.suffix}"
+    staging = ROOT / ".incoming" / f"{target.stem}.{width}.{os.getpid()}{target.suffix}"
     image.write_to_file(str(staging) + options)
     if staging.stat().st_size == 0:
         raise RuntimeError(f"the encoder wrote nothing for {original}")
